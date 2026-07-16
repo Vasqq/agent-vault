@@ -223,3 +223,56 @@ func SendSign(s *support.Support, instructionSenderAddress common.Address, messa
 	}
 	return instructionSent.InstructionId, receipt.TxHash, nil
 }
+
+// SendPolicySign sends a policySign instruction via the InstructionSender.
+// Returns (instructionId, txHash).
+func SendPolicySign(s *support.Support, instructionSenderAddress common.Address, message []byte) (common.Hash, common.Hash, error) {
+	sender, err := sign.NewInstructionSender(instructionSenderAddress, s.ChainClient)
+	if err != nil {
+		return common.Hash{}, common.Hash{}, errors.Errorf("failed to bind contract: %s", err)
+	}
+
+	opts, err := bind.NewKeyedTransactorWithChainID(s.Prv, s.ChainID)
+	if err != nil {
+		return common.Hash{}, common.Hash{}, errors.Errorf("failed to create transactor: %s", err)
+	}
+	opts.Value = DefaultFee
+
+	tx, err := sender.PolicySign(opts, message)
+	if err != nil {
+		reason := fccutils.DecodeRevertReason(err)
+		if reason == "" {
+			parsed, _ := sign.InstructionSenderMetaData.GetAbi()
+			if parsed != nil {
+				callData, packErr := parsed.Pack("policySign", message)
+				if packErr == nil {
+					from := crypto.PubkeyToAddress(s.Prv.PublicKey)
+					reason = fccutils.SimulateAndDecodeRevert(
+						s.ChainClient, from, instructionSenderAddress, DefaultFee, callData,
+					)
+				}
+			}
+		}
+		if reason != "" {
+			return common.Hash{}, common.Hash{}, errors.Errorf("failed to send policySign: %s (revert reason: %s)", err, reason)
+		}
+		return common.Hash{}, common.Hash{}, errors.Errorf("failed to send policySign: %s", err)
+	}
+
+	receipt, err := bind.WaitMined(context.Background(), s.ChainClient, tx)
+	if err != nil {
+		return common.Hash{}, common.Hash{}, errors.Errorf("failed waiting for transaction: %s", err)
+	}
+	if receipt.Status != 1 {
+		return common.Hash{}, common.Hash{}, errors.Errorf("policySign transaction failed with status: %d", receipt.Status)
+	}
+	if len(receipt.Logs) == 0 {
+		return common.Hash{}, common.Hash{}, errors.New("no logs found in receipt")
+	}
+
+	instructionSent, err := s.TeeVerification.ParseTeeInstructionsSent(*receipt.Logs[0])
+	if err != nil {
+		return common.Hash{}, common.Hash{}, errors.Errorf("failed to parse TeeInstructionsSent event: %s", err)
+	}
+	return instructionSent.InstructionId, receipt.TxHash, nil
+}
