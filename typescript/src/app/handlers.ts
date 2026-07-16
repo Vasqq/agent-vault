@@ -7,6 +7,8 @@ import {
   OP_TYPE_KEY,
   OP_COMMAND_UPDATE,
   OP_COMMAND_SIGN,
+  OP_TYPE_VAULT,
+  OP_COMMAND_POLICY_SIGN,
 } from './config.js';
 import { abiEncodeTwo } from './abi.js';
 import { signECDSA, parsePrivateKey } from './crypto.js';
@@ -25,6 +27,7 @@ export function setSignPort(port: string): void {
 export function register(framework: Framework): void {
   framework.handle(OP_TYPE_KEY, OP_COMMAND_UPDATE, handleKeyUpdate);
   framework.handle(OP_TYPE_KEY, OP_COMMAND_SIGN, handleKeySign);
+  framework.handle(OP_TYPE_VAULT, OP_COMMAND_POLICY_SIGN, handlePolicySign);
 }
 
 /** Return a JSON-serializable snapshot of the current state. */
@@ -89,6 +92,49 @@ async function handleKeySign(
     msgBytes = hexToBytes(msg);
   } catch (e) {
     return [null, 0, `invalid hex in originalMessage: ${e}`];
+  }
+
+  let sig: Uint8Array;
+  try {
+    sig = signECDSA(privateKey, msgBytes);
+  } catch (e) {
+    return [null, 0, `signing failed: ${e}`];
+  }
+
+  let encoded: Uint8Array;
+  try {
+    encoded = abiEncodeTwo(msgBytes, sig);
+  } catch (e) {
+    return [null, 0, `ABI encoding failed: ${e}`];
+  }
+
+  const dataHex = bytesToHex(encoded);
+  return [dataHex, 1, null];
+}
+
+async function handlePolicySign(
+  msg: string,
+): Promise<[string | null, number, string | null]> {
+  if (privateKey === null) {
+    return [null, 0, 'no private key stored'];
+  }
+
+  if (!msg) {
+    return [null, 0, 'originalMessage is empty'];
+  }
+
+  let msgBytes: Uint8Array;
+  try {
+    msgBytes = hexToBytes(msg);
+  } catch (e) {
+    return [null, 0, `invalid hex in originalMessage: ${e}`];
+  }
+
+  // Policy check: refuse to sign messages shorter than 2 bytes.
+  // (Zero-length messages are rejected by the Flare registry before reaching
+  // the handler, so the minimum testable refusal is length < 2.)
+  if (msgBytes.length < 2) {
+    return [null, 0, 'policy check failed: message too short'];
   }
 
   let sig: Uint8Array;
