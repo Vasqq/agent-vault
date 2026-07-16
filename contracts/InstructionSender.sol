@@ -23,6 +23,14 @@ contract InstructionSender {
     // forge-lint: disable-next-line(unsafe-typecast)
     bytes32 public constant OP_COMMAND_SIGN = bytes32("SIGN");
 
+    /// @notice Operation type for AgentVault policy-gated actions.
+    // forge-lint: disable-next-line(unsafe-typecast)
+    bytes32 public constant OP_TYPE_VAULT = bytes32("VAULT");
+
+    /// @notice Command for policy-gated signing (handler checks policy before signing).
+    // forge-lint: disable-next-line(unsafe-typecast)
+    bytes32 public constant OP_COMMAND_POLICY_SIGN = bytes32("POLICY_SIGN");
+
     /// @notice Reference to the TEE extension registry contract.
     ITeeExtensionRegistry public immutable TEE_EXTENSION_REGISTRY;
     /// @notice Reference to the TEE machine registry contract.
@@ -91,6 +99,28 @@ contract InstructionSender {
         ITeeExtensionRegistry.TeeInstructionParams memory params = ITeeExtensionRegistry.TeeInstructionParams({
             opType: OP_TYPE_KEY,
             opCommand: OP_COMMAND_SIGN,
+            message: _message,
+            cosigners: cosigners,
+            cosignersThreshold: 0,
+            claimBackAddress: msg.sender
+        });
+
+        TEE_EXTENSION_REGISTRY.sendInstructions{value: msg.value}(
+            teeIds,
+            params
+        );
+    }
+
+    /// @notice Request a policy-gated signature. The TEE handler evaluates the policy
+    ///         before signing; requests that fail the policy check are refused.
+    /// @param _message Raw bytes to sign. The TEE handler may refuse based on policy rules.
+    function policySign(bytes calldata _message) external payable {
+        address[] memory teeIds = TEE_MACHINE_REGISTRY.getRandomTeeIds(_getExtensionId(), 1);
+        address[] memory cosigners = new address[](0);
+
+        ITeeExtensionRegistry.TeeInstructionParams memory params = ITeeExtensionRegistry.TeeInstructionParams({
+            opType: OP_TYPE_VAULT,
+            opCommand: OP_COMMAND_POLICY_SIGN,
             message: _message,
             cosigners: cosigners,
             cosignersThreshold: 0,
