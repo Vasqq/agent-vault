@@ -6,3 +6,7 @@ export const VERSION = "0.1.0";
 export const OP_TYPE_KEY = "KEY";
 export const OP_COMMAND_UPDATE = "UPDATE";
 export const OP_COMMAND_SIGN = "SIGN";
+
+/** AgentVault policy-gated operations. */
+export const OP_TYPE_VAULT = "VAULT";
+export const OP_COMMAND_POLICY_SIGN = "POLICY_SIGN";
