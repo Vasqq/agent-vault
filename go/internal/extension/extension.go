@@ -73,12 +73,69 @@ func (e *Extension) processAction(action teetypes.Action) (int, []byte) {
 	case dataFixed.OPType == teeutils.ToHash(config.OPTypeKey):
 		return e.processKey(action, dataFixed)
 
+	case dataFixed.OPType == teeutils.ToHash(config.OPTypeVault):
+		return e.processVault(action, dataFixed)
+
 	default:
 		return http.StatusNotImplemented, []byte(fmt.Sprintf(
-			"unsupported op type: received %s, expected %s (%s)",
-			dataFixed.OPType.Hex(), teeutils.ToHash(config.OPTypeKey).Hex(), config.OPTypeKey,
+			"unsupported op type: received %s, expected one of [%s (%s), %s (%s)]",
+			dataFixed.OPType.Hex(),
+			teeutils.ToHash(config.OPTypeKey).Hex(), config.OPTypeKey,
+			teeutils.ToHash(config.OPTypeVault).Hex(), config.OPTypeVault,
 		))
 	}
+}
+
+// processVault routes VAULT instructions by OPCommand (currently POLICY_SIGN).
+func (e *Extension) processVault(action teetypes.Action, df *instruction.DataFixed) (int, []byte) {
+	switch {
+	case df.OPCommand == teeutils.ToHash(config.OPCommandPolicySign):
+		ar := e.processPolicySign(action, df)
+		b, _ := json.Marshal(ar)
+		return http.StatusOK, b
+
+	default:
+		return http.StatusNotImplemented, []byte(fmt.Sprintf(
+			"unsupported op command: received %s, expected %s (%s)",
+			df.OPCommand.Hex(),
+			teeutils.ToHash(config.OPCommandPolicySign).Hex(), config.OPCommandPolicySign,
+		))
+	}
+}
+
+// processPolicySign evaluates a policy before signing: it mirrors processKeySign
+// but refuses messages shorter than 2 bytes. Refusal returns status 0 with a
+// "policy check failed" log so the caller can distinguish a policy refusal from
+// a generic error. (Zero-length messages are rejected by the Flare registry
+// before reaching the handler, so the minimum testable refusal is length < 2.)
+func (e *Extension) processPolicySign(action teetypes.Action, df *instruction.DataFixed) teetypes.ActionResult {
+	e.mu.RLock()
+	key := e.privateKey
+	e.mu.RUnlock()
+
+	if key == nil {
+		return buildResult(action, df, nil, 0, fmt.Errorf("no private key stored"))
+	}
+	if len(df.OriginalMessage) == 0 {
+		return buildResult(action, df, nil, 0, fmt.Errorf("originalMessage is empty"))
+	}
+
+	// Policy check: refuse to sign messages shorter than 2 bytes.
+	if len(df.OriginalMessage) < 2 {
+		return buildResult(action, df, nil, 0, fmt.Errorf("policy check failed: message too short"))
+	}
+
+	sig, err := signECDSA(key, df.OriginalMessage)
+	if err != nil {
+		return buildResult(action, df, nil, 0, fmt.Errorf("signing failed: %v", err))
+	}
+
+	encoded, err := abiEncodeTwo(df.OriginalMessage, sig)
+	if err != nil {
+		return buildResult(action, df, nil, 0, fmt.Errorf("ABI encoding failed: %v", err))
+	}
+
+	return buildResult(action, df, encoded, 1, nil)
 }
 
 // processKey routes KEY instructions by OPCommand (UPDATE or SIGN).

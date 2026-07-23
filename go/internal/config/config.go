@@ -15,6 +15,11 @@ const (
 	OPCommandUpdate = "UPDATE"
 	OPCommandSign   = "SIGN"
 
+	// AgentVault custom op: policy-gated signing. Routed distinctly from KEY/SIGN
+	// so a policy check can gate signing before the key is used.
+	OPTypeVault         = "VAULT"
+	OPCommandPolicySign = "POLICY_SIGN"
+
 	TimeoutShutdown = 5 * time.Second
 )
 

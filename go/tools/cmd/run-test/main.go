@@ -161,6 +161,70 @@ func main() {
 		fccutils.FatalWithCause(errors.Errorf("FAIL: recovered signer %s does not match expected %s", recoveredAddr.Hex(), testAddress.Hex()))
 	}
 
+	// --- Step 7: policySign with a real message (expect success) ---
+	logger.Infof("Step 7: Sending policySign instruction with a real message...")
+	policyMessage := []byte("Hello from the policySign e2e test!")
+	policySignID, _, err := instrutils.SendPolicySign(testSupport, instructionSenderAddress, policyMessage)
+	if err != nil {
+		fccutils.FatalWithCause(errors.Errorf("policySign: %s", err))
+	}
+	logger.Infof("  policySign instruction ID: %s", policySignID.Hex())
+
+	time.Sleep(5 * time.Second)
+
+	logger.Infof("  Waiting for policySign result...")
+	policySignResp, err := fccutils.ActionResult(*pf, policySignID)
+	if err != nil {
+		fccutils.FatalWithCause(errors.Errorf("poll policySign: %s", err))
+	}
+	if policySignResp.Result.Status == 0 {
+		fccutils.FatalWithCause(errors.Errorf("policySign instruction failed (expected success): %s", policySignResp.Result.Log))
+	}
+
+	_, policySigBytes, err := abiDecodeTwo(policySignResp.Result.Data)
+	if err != nil {
+		fccutils.FatalWithCause(errors.Errorf("ABI decode policySign result: %s", err))
+	}
+
+	policyMsgHash := crypto.Keccak256(policyMessage)
+	policyRecoveredPub, err := crypto.SigToPub(policyMsgHash, normalizeV(policySigBytes))
+	if err != nil {
+		fccutils.FatalWithCause(errors.Errorf("ecrecover policySign: %s", err))
+	}
+	policyRecoveredAddr := crypto.PubkeyToAddress(*policyRecoveredPub)
+	logger.Infof("  Recovered signer: %s", policyRecoveredAddr.Hex())
+	if policyRecoveredAddr != testAddress {
+		fccutils.FatalWithCause(errors.Errorf("FAIL: policySign recovered signer %s does not match expected %s", policyRecoveredAddr.Hex(), testAddress.Hex()))
+	}
+	logger.Infof("  policySign with real message: PASSED")
+
+	// --- Step 8: policySign with short message (expect refusal) ---
+	// The Flare registry rejects truly empty bytes on-chain, so we send a
+	// single byte (0x00) which passes the registry but fails our policy
+	// check (message must be >= 2 bytes).
+	logger.Infof("Step 8: Sending policySign instruction with 1-byte message (expect refusal)...")
+	shortMessage := []byte{0x00}
+	shortSignID, _, err := instrutils.SendPolicySign(testSupport, instructionSenderAddress, shortMessage)
+	if err != nil {
+		fccutils.FatalWithCause(errors.Errorf("policySign (short): %s", err))
+	}
+	logger.Infof("  policySign instruction ID: %s", shortSignID.Hex())
+
+	time.Sleep(5 * time.Second)
+
+	logger.Infof("  Waiting for policySign refusal result...")
+	shortSignResp, err := fccutils.ActionResult(*pf, shortSignID)
+	if err != nil {
+		fccutils.FatalWithCause(errors.Errorf("poll policySign (short): %s", err))
+	}
+	if shortSignResp.Result.Status != 0 {
+		fccutils.FatalWithCause(errors.Errorf("FAIL: policySign with short message should have been refused but got status %d", shortSignResp.Result.Status))
+	}
+	if !strings.Contains(shortSignResp.Result.Log, "policy check failed") {
+		fccutils.FatalWithCause(errors.Errorf("FAIL: expected policy refusal log but got: %s", shortSignResp.Result.Log))
+	}
+	logger.Infof("  policySign with short message correctly refused: %s", shortSignResp.Result.Log)
+
 	logger.Infof("All tests passed.")
 }
 
