@@ -37,6 +37,11 @@ go/tools/allow-*
 go/tools/deploy-*
 go/tools/register-*
 go/tools/run-*
+go/tools/registry-*
+go/tools/g2-measure
+go/tools/g3-verify
+go/tools/g4-verify
+go/tools/vault-demo
 go/tools/*.exe
 go/tools/check-tee-state*
 !go/tools/cmd/check-tee-state/
