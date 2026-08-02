@@ -118,9 +118,10 @@ func newTestExtension(signPort int) *Extension {
 		ownerAddr:     tOwner,
 		usdt0Addr:     tUSDT0,
 		usdt0Decimals: 6,
+		usdt0Name:     "Mock USDT0",
+		usdt0Version:  "1",
 		quarantine:    300 * time.Second,
 		startedAt:     tNow.Add(-time.Hour),
-		nonceFn:       randomNonce,
 		nowFn:         func() time.Time { return tNow },
 		counters:      policy.NewCounters(),
 		consumed:      make(map[[32]byte]bool),
@@ -449,7 +450,7 @@ func TestRequestPay_ReplayRefused(t *testing.T) {
 		t.Fatalf("first request status = %d, want 1", first.Status)
 	}
 	// Sanity: the first result really is a machine-signed authorization.
-	assertMachineSignedAuth(t, first.Data, replyPriv, machineAddr)
+	assertMachineSignedAuth(t, e, first.Data, replyPriv, machineAddr)
 
 	// Same Request ID again → REPLAYED (uniform refusal, no data).
 	second := requestPay(t, e, key, 1, rf)
@@ -474,11 +475,12 @@ func TestRequestPay_AllPassEncryptsAuthToReplyKey(t *testing.T) {
 	if ar.Status != 1 {
 		t.Fatalf("status = %d, want 1 (log %s)", ar.Status, ar.Log)
 	}
-	auth := assertMachineSignedAuth(t, ar.Data, replyPriv, machineAddr)
+	auth := assertMachineSignedAuth(t, e, ar.Data, replyPriv, machineAddr)
 
-	// §3 field population from the request.
-	if auth.Vault != tVault {
-		t.Errorf("vault mismatch")
+	// §3 EIP-3009 field population from the request: from = the Vault, to = payTo,
+	// value passed through, validAfter = 0, validBefore = issuance + 300.
+	if auth.From != tVault {
+		t.Errorf("from = %s, want vault %s", auth.From.Hex(), tVault.Hex())
 	}
 	if auth.To != tVendor {
 		t.Errorf("to mismatch")
@@ -486,11 +488,19 @@ func TestRequestPay_AllPassEncryptsAuthToReplyKey(t *testing.T) {
 	if auth.Value.String() != "120000" {
 		t.Errorf("value = %s, want 120000", auth.Value)
 	}
-	if auth.ResourceHash != crypto.Keccak256Hash([]byte(tResource)) {
-		t.Errorf("resourceHash mismatch")
+	if auth.ValidAfter.Sign() != 0 {
+		t.Errorf("validAfter = %s, want 0", auth.ValidAfter)
 	}
-	if auth.PolicyEpoch != 1 {
-		t.Errorf("policyEpoch = %d, want 1", auth.PolicyEpoch)
+	if auth.ValidBefore.Int64() != tNow.Unix()+300 {
+		t.Errorf("validBefore = %s, want %d", auth.ValidBefore, tNow.Unix()+300)
+	}
+	// The context nonce commits requestId, resourceHash, and policyEpoch (§3).
+	wantNonce, err := authz.ContextNonce(defaultRequest(replyPub).requestID, crypto.Keccak256Hash([]byte(tResource)), 1)
+	if err != nil {
+		t.Fatalf("ContextNonce: %v", err)
+	}
+	if auth.Nonce != wantNonce {
+		t.Errorf("nonce = %x, want context nonce %x", auth.Nonce, wantNonce)
 	}
 }
 
@@ -514,7 +524,7 @@ func TestRequestPay_FourthDeclinesBudgetWindow(t *testing.T) {
 		if ar.Status != 1 {
 			t.Fatalf("payment %d status = %d, want 1 (log %s)", i, ar.Status, ar.Log)
 		}
-		assertMachineSignedAuth(t, ar.Data, replyPriv, machineAddr)
+		assertMachineSignedAuth(t, e, ar.Data, replyPriv, machineAddr)
 	}
 
 	// Fourth 0.12 payment: 0.36 + 0.12 = 0.48 > 0.40 budget → declined by ONLY
@@ -600,35 +610,40 @@ func TestParseRequest_RejectsBadFields(t *testing.T) {
 
 // ---- helpers -----------------------------------------------------------------
 
-// assertMachineSignedAuth decrypts the Reply-Key ciphertext, splits it into
-// (authBytes, sig), and asserts the signature recovers to the machine over the
-// §3 digest — exactly what Vault.settle checks. It returns the decoded auth.
-func assertMachineSignedAuth(t *testing.T, data []byte, replyPriv *ecdsa.PrivateKey, machineAddr common.Address) authz.PaymentAuthorization {
+// assertMachineSignedAuth decrypts the Reply-Key ciphertext, decodes the §6.1
+// success payload (the EIP-3009 authorization fields + signature), reconstructs the
+// settlement token's EIP-712 digest from the Extension's domain, and asserts the
+// signature recovers to the machine over toEthSignedMessageHash(digest) — exactly
+// what the milestone-2 Vault's isValidSignature accepts. It returns the decoded auth.
+func assertMachineSignedAuth(t *testing.T, e *Extension, data []byte, replyPriv *ecdsa.PrivateKey, machineAddr common.Address) authz.TransferAuthorization {
 	t.Helper()
 	inner, err := teeutils.Decrypt(data, replyPriv)
 	if err != nil {
 		t.Fatalf("reply-key decrypt: %v", err)
 	}
-	authBytes, sig, err := abiDecodeTwo(inner)
+	auth, sig, err := authz.DecodeResult(inner)
 	if err != nil {
-		t.Fatalf("decode (authBytes,sig): %v", err)
+		t.Fatalf("decode §6.1 success payload: %v", err)
 	}
-	if len(sig) != 65 || (sig[64] != 0 && sig[64] != 1) {
-		t.Fatalf("signature shape wrong: len=%d vRaw=%d", len(sig), sig[len(sig)-1])
+	// The assembled signature is normalized to v ∈ {27,28} for the token/Vault.
+	if len(sig) != 65 || (sig[64] != 27 && sig[64] != 28) {
+		t.Fatalf("signature shape wrong: len=%d v=%d", len(sig), sig[len(sig)-1])
 	}
-	auth, err := authz.DecodeAuthBytes(authBytes)
-	if err != nil {
-		t.Fatalf("DecodeAuthBytes: %v", err)
+	dom := authz.EIP712Domain{
+		Name:              e.usdt0Name,
+		Version:           e.usdt0Version,
+		ChainID:           e.chainID,
+		VerifyingContract: e.usdt0Addr,
 	}
-	digest, err := auth.Digest()
+	digest, err := dom.Digest(auth)
 	if err != nil {
 		t.Fatalf("Digest: %v", err)
 	}
-	pub, err := crypto.SigToPub(digest, sig)
+	got, err := authz.RecoverSigner(digest, sig)
 	if err != nil {
-		t.Fatalf("SigToPub: %v", err)
+		t.Fatalf("RecoverSigner: %v", err)
 	}
-	if got := crypto.PubkeyToAddress(*pub); got != machineAddr {
+	if got != machineAddr {
 		t.Fatalf("recovered signer %s != machine %s", got.Hex(), machineAddr.Hex())
 	}
 	return auth

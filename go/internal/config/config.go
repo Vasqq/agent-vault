@@ -54,6 +54,13 @@ var (
 	// deterministic USDT0→USD conversion. Coston2 MockUSDT0 = 6. Env USDT0_DECIMALS.
 	USDT0Decimals = 6
 
+	// USDT0Name and USDT0Version are the settlement token's EIP-712 domain
+	// name/version (§3). The enclave binds them into the domain separator used to
+	// hash the EIP-3009 authorization. Demo defaults match the reference
+	// SettlementUSDT0 (`EIP712("Mock USDT0", "1")`). Env USDT0_NAME / USDT0_VERSION.
+	USDT0Name    = "Mock USDT0"
+	USDT0Version = "1"
+
 	// QuarantineSeconds is the ENC-10 startup quarantine: REQUEST_PAY is refused
 	// while fewer than this many seconds have elapsed since process start. Bounds
 	// pre-restart in-flight authorizations. Env ENCLAVE_QUARANTINE_SECONDS.
@@ -94,6 +101,12 @@ func init() {
 		if n, err := strconv.Atoi(v); err == nil {
 			USDT0Decimals = n
 		}
+	}
+	if v := os.Getenv("USDT0_NAME"); v != "" {
+		USDT0Name = v
+	}
+	if v := os.Getenv("USDT0_VERSION"); v != "" {
+		USDT0Version = v
 	}
 	if v := os.Getenv("ENCLAVE_QUARANTINE_SECONDS"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {

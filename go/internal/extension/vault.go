@@ -2,7 +2,6 @@ package extension
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -172,19 +171,31 @@ func (e *Extension) processRequestPay(action teetypes.Action, df *instruction.Da
 		return e.policyRefusal(action, df, p, req, usd1e8, decision, now)
 	}
 
-	// ENC-15: build the §3 Authorization, machine-sign it, update counters at
-	// issuance, then encrypt (authBytes, signature) to the Reply Key.
+	// ENC-15: build the §3 standard EIP-3009 authorization (context nonce), submit
+	// the EIP-712 preimage to localhost POST /sign for the registered-TEE
+	// signature, update budget/rate counters at issuance, then ECIES-encrypt the
+	// authorization fields + signature to the Reply Key per §6.1.
 	auth, err := e.buildAuthorization(stampedEpoch, req, now)
 	if err != nil {
 		e.mu.Unlock()
 		return e.paymentRefusal(action, df, nil)
 	}
-	authBytes, err := auth.AuthBytes()
+	// The node hashes the submitted PREIMAGE with keccak256 (yielding the EIP-712
+	// digest) and signs EIP-191(digest) — so the Vault's isValidSignature recovers
+	// the machine over toEthSignedMessageHash(digest). Submit the preimage, NOT the
+	// digest (§3, the one load-bearing hash-domain handoff).
+	preimage, err := e.tokenDomain().SigningPreimage(auth)
 	if err != nil {
 		e.mu.Unlock()
 		return e.paymentRefusal(action, df, nil)
 	}
-	sig, err := signViaNode(e.signPort, authBytes)
+	rawSig, err := signViaNode(e.signPort, preimage)
+	if err != nil {
+		e.mu.Unlock()
+		return e.paymentRefusal(action, df, nil)
+	}
+	// tee-node emits vRaw ∈ {0,1}; the assembled signature normalizes to v ∈ {27,28}.
+	sig, err := authz.NormalizeV(rawSig)
 	if err != nil {
 		e.mu.Unlock()
 		return e.paymentRefusal(action, df, nil)
@@ -192,7 +203,8 @@ func (e *Extension) processRequestPay(action teetypes.Action, df *instruction.Da
 	e.counters.RecordIssuance(usd1e8, now)
 	e.mu.Unlock()
 
-	inner, err := abiEncodeTwo(authBytes, sig)
+	// §6.1 REQUEST_PAY success: abi.encode(from,to,value,validAfter,validBefore,nonce,signature).
+	inner, err := auth.EncodeResult(sig)
 	if err != nil {
 		return e.paymentRefusal(action, df, nil)
 	}
@@ -234,26 +246,36 @@ func (e *Extension) policyRefusal(action teetypes.Action, df *instruction.DataFi
 	return e.paymentRefusal(action, df, cipher)
 }
 
-// buildAuthorization populates the §3 tuple (REQUIREMENTS line 122) from a
-// validated request. The four-rule gate has already passed at the call site.
-func (e *Extension) buildAuthorization(stampedEpoch uint64, req parsedRequest, now time.Time) (authz.PaymentAuthorization, error) {
-	nonce, err := e.nonceFn()
+// buildAuthorization populates the §3 standard EIP-3009 TransferWithAuthorization
+// from a validated request: `from` = the Vault, `to` = payTo, `value` passed
+// through, `validAfter` = 0, `validBefore` = issuance + 300, and `nonce` = the §3
+// context commitment keccak256(abi.encode(requestId, resourceHash, policyEpoch)).
+// The four-rule gate has already passed at the call site.
+func (e *Extension) buildAuthorization(stampedEpoch uint64, req parsedRequest, now time.Time) (authz.TransferAuthorization, error) {
+	resourceHash := crypto.Keccak256Hash([]byte(req.Resource))
+	nonce, err := authz.ContextNonce(req.RequestID, resourceHash, stampedEpoch)
 	if err != nil {
-		return authz.PaymentAuthorization{}, fmt.Errorf("generating nonce: %v", err)
+		return authz.TransferAuthorization{}, fmt.Errorf("deriving context nonce: %v", err)
 	}
-	return authz.PaymentAuthorization{
-		Profile:      authz.ProfileV1(),
-		Vault:        e.vaultAddr,
-		ChainID:      e.chainID,
-		To:           req.PayTo,
-		Value:        req.Value,
-		ResourceHash: crypto.Keccak256Hash([]byte(req.Resource)),
-		RequestID:    req.RequestID,
-		ValidAfter:   big.NewInt(0),
-		ValidBefore:  big.NewInt(now.Unix() + int64(authValidityWindow.Seconds())),
-		Nonce:        nonce,
-		PolicyEpoch:  stampedEpoch,
+	return authz.TransferAuthorization{
+		From:        e.vaultAddr,
+		To:          req.PayTo,
+		Value:       req.Value,
+		ValidAfter:  big.NewInt(0),
+		ValidBefore: big.NewInt(now.Unix() + int64(authValidityWindow.Seconds())),
+		Nonce:       nonce,
 	}, nil
+}
+
+// tokenDomain is the settlement token's EIP-712 domain (§3), used to hash the
+// EIP-3009 authorization into the preimage submitted to POST /sign.
+func (e *Extension) tokenDomain() authz.EIP712Domain {
+	return authz.EIP712Domain{
+		Name:              e.usdt0Name,
+		Version:           e.usdt0Version,
+		ChainID:           e.chainID,
+		VerifyingContract: e.usdt0Addr,
+	}
 }
 
 // parseRequest strictly decodes and validates the §6.1 REQUEST_PAY plaintext
@@ -334,15 +356,6 @@ func eciesEncrypt(pubKey []byte, plaintext []byte) ([]byte, error) {
 		return nil, fmt.Errorf("unmarshal recipient key: %w", err)
 	}
 	return teeutils.Encrypt(plaintext, pub)
-}
-
-// randomNonce returns 32 CSPRNG bytes for the §3 Authorization nonce.
-func randomNonce() ([32]byte, error) {
-	var n [32]byte
-	if _, err := rand.Read(n[:]); err != nil {
-		return [32]byte{}, err
-	}
-	return n, nil
 }
 
 // signViaNode submits the canonical authBytes to the TEE node's POST /sign

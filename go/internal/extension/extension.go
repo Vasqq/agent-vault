@@ -51,16 +51,22 @@ type Extension struct {
 	usdt0Addr     common.Address
 	usdt0Decimals int
 
+	// usdt0Name and usdt0Version are the settlement token's EIP-712 domain
+	// name/version (§3), bound into the domain separator used to hash the EIP-3009
+	// authorization the enclave signs. Sourced from config (USDT0_NAME/USDT0_VERSION).
+	usdt0Name    string
+	usdt0Version string
+
 	// quarantine is the ENC-10 startup window; startedAt is process start. While
 	// nowFn()-startedAt < quarantine, REQUEST_PAY is refused.
 	quarantine time.Duration
 	startedAt  time.Time
 
-	// nonceFn returns the fresh 32-byte Authorization nonce (§3: independent
-	// CSPRNG bytes). nowFn is the clock read for quarantine + rolling windows.
-	// Both are injectable so tests can pin them.
-	nonceFn func() ([32]byte, error)
-	nowFn   func() time.Time
+	// nowFn is the clock read for quarantine + rolling windows, injectable so
+	// tests can pin it. (The §3 EIP-3009 nonce is now a deterministic context
+	// commitment — keccak256(requestId, resourceHash, policyEpoch) — so there is
+	// no random-nonce source to inject.)
+	nowFn func() time.Time
 
 	// Private, best-effort policy state (§5), guarded by mu. policy is nil until
 	// a SET_POLICY is accepted; lastEpoch is the last accepted SET_POLICY epoch
@@ -81,9 +87,10 @@ func New(extensionPort, signPort int) *Extension {
 		ownerAddr:     common.HexToAddress(config.OwnerAddress),
 		usdt0Addr:     common.HexToAddress(config.USDT0Address),
 		usdt0Decimals: config.USDT0Decimals,
+		usdt0Name:     config.USDT0Name,
+		usdt0Version:  config.USDT0Version,
 		quarantine:    time.Duration(config.QuarantineSeconds) * time.Second,
 		startedAt:     time.Now(),
-		nonceFn:       randomNonce,
 		nowFn:         time.Now,
 		counters:      policy.NewCounters(),
 		consumed:      make(map[[32]byte]bool),
