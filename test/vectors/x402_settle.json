@@ -1,0 +1,18 @@
+{
+  "_comment": "Agent-built x402 settle payload (single). Emitted by go/pkg/x402 TestEmitX402SettleVector; consumed by test/AgentVaultX402Settle.t.sol.",
+  "chainId": 114,
+  "domainName": "Mock USDT0",
+  "domainVersion": "1",
+  "fundingAtomic": "1000000",
+  "machine": "0xF52B978d064A638e263ad7B397172E414c20BA84",
+  "nonce": "0xd77062134b22d1fb862ea797541234deb3afcc7251040a35d3b80dc86ffea57a",
+  "r": "0xec4d513696439db67ede261dffbe4913912e14b75d2febcd16073dce84d8387a",
+  "s": "0x357ad14d5e016a82b8f5583f0ca361086e5fe34fb0f3dae4a1836b2e1063a2bc",
+  "to": "0x2222222222222222222222222222222222222222",
+  "v": 27,
+  "validAfter": "0",
+  "validBefore": "1893456000",
+  "value": "120000",
+  "vault": "0x1111111111111111111111111111111111111111",
+  "verifyingContract": "0x420f9B89B7C65f1DeAe0Adb5f390904261165B71"
+}

@@ -4,7 +4,9 @@ pragma solidity ^0.8.27;
 // TODO: Replace local interfaces with imports from flare-smart-contracts-v2 once published.
 import { ITeeExtensionRegistry } from "./interfaces/ITeeExtensionRegistry.sol";
 import { ITeeMachineRegistry } from "./interfaces/ITeeMachineRegistry.sol";
-import { PaymentAuthorizationLib } from "./PaymentAuthorization.sol";
+import { IERC1271 } from "@openzeppelin/contracts/interfaces/IERC1271.sol";
+import { ECDSA } from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 
 /// @dev Minimal USDT0 surface. `transfer`/`transferFrom` are declared to return
 ///      a bool for `abi.encodeCall` type-checking, but the Vault uses a
@@ -20,24 +22,36 @@ interface IERC20 {
 /// @title AgentVault
 /// @author AgentVault
 /// @notice Singleton USDT0 custody vault, sole `InstructionSender` for its FCC
-///         extension, and settle-verifier for registered-TEE PaymentAuthorizations.
+///         extension, and — post-pivot (§O) — the keyless EIP-1271 payer that
+///         authorizes standard x402 / EIP-3009 settlements on its own behalf.
 ///
 /// @dev Security posture (see docs/REQUIREMENTS.md VLT-01…36):
 ///      - Non-upgradeable; no delegatecall / admin key / self-destruct (VLT-05).
-///      - Checks-Effects-Interactions on `settle` and `withdraw`: nonce
-///        consumption and balance debit happen BEFORE any token transfer
-///        (VLT-26/32), and both fund-moving paths are `nonReentrant` (VLT-27/32).
+///      - The Vault holds NO signing key. Settlement is authorized by the pinned
+///        `activeMachine` (a registered Flare TEE) via the EIP-1271 view
+///        `isValidSignature` (VLT-15/16/27/31); the settlement token performs the
+///        transfer, consumes the nonce, and enforces the validity window (§DEP:
+///        VLT-19/20/25/26/28). The Vault's authorizer is view-only and makes no
+///        state change (VLT-27), so it has no reentrancy surface.
+///      - `balance()` is the live USDT0 token balance (no recorded accumulator);
+///        `withdraw` bounds on it and is `nonReentrant`, and the SafeERC20 token
+///        transfer is the atomic debit (VLT-32) — nothing can drift from true
+///        holdings.
 ///      - Safe ERC-20 wrapper tolerates non-bool-returning USDT0 and reverts on
-///        a `false` return or a failed call (VLT-28).
-///      - Owner-gated authority (VLT-04); fee is constructor-immutable (VLT-35).
-///      - Assets move only via `settle` and Owner `withdraw` (VLT-06); the Vault
-///        accepts no bare native value (no `receive`/`fallback`, VLT-08).
-contract AgentVault {
-    using PaymentAuthorizationLib for PaymentAuthorizationLib.PaymentAuthorization;
-
+///        a `false` return or a failed call.
+///      - Owner-gated authority (VLT-04). Assets leave only via the settlement
+///        token's `transferWithAuthorization` (EIP-1271-authorized) and Owner
+///        `withdraw` (VLT-06); the Vault accepts no bare native value (VLT-08).
+contract AgentVault is IERC1271 {
     // ------------------------------------------------------------------
     // Constants
     // ------------------------------------------------------------------
+
+    /// @notice EIP-1271 magic value for a valid signature:
+    ///         bytes4(keccak256("isValidSignature(bytes32,bytes)")).
+    bytes4 private constant MAGIC_VALUE = 0x1626ba7e;
+    /// @notice EIP-1271 sentinel for an invalid signature.
+    bytes4 private constant INVALID = 0xffffffff;
 
     /// @notice Op-type for AgentVault policy-gated instructions (§6.1).
     bytes32 private constant OP_TYPE_VAULT = bytes32("VAULT");
@@ -50,22 +64,15 @@ contract AgentVault {
     ///         { NONE, INITIALIZED, PRODUCTION, SUSPENDED, PAUSED, BANNED }.
     uint8 private constant STATUS_PRODUCTION = 2;
 
-    /// @notice Basis-points denominator for the fee.
-    uint256 private constant BPS_DENOMINATOR = 10_000;
-
     /// @notice First public extension id (registry reserves ids below this).
     uint256 private constant FIRST_PUBLIC_EXTENSION_ID = 0x10000;
 
     // ------------------------------------------------------------------
-    // Immutable configuration (VLT-03/35, §6)
+    // Immutable configuration (VLT-03, §6)
     // ------------------------------------------------------------------
 
     /// @notice The sole Settlement Asset (Coston2 USDT0). Immutable (VLT-03).
     address public immutable USDT0;
-    /// @notice Protocol fee in basis points. Immutable (VLT-35).
-    uint16 public immutable feeBps;
-    /// @notice Fee recipient. Immutable (VLT-35).
-    address public immutable feeRecipient;
     /// @notice TEE extension registry (Flare TEE manager diamond).
     ITeeExtensionRegistry public immutable TEE_EXTENSION_REGISTRY;
     /// @notice TEE machine registry (Flare TEE manager diamond).
@@ -77,14 +84,10 @@ contract AgentVault {
 
     /// @notice The single Owner (VLT-01), set once at initialization (VLT-02).
     address public owner;
-    /// @notice Recorded USDT0 balance; sole public monetary bound (VLT-21).
-    uint256 public balance;
-    /// @notice Monotonic policy epoch, bound into every Authorization (VLT-09/18).
+    /// @notice Monotonic policy epoch, stamped into every REQUEST_PAY (VLT-09/13).
     uint64 public policyEpoch;
     /// @notice Pause flag (VLT-11/31).
     bool public paused;
-    /// @notice Consumed Authorization nonces; never cleared (VLT-20/26).
-    mapping(bytes32 => bool) public consumedNonce;
     /// @notice The pinned active TEE machine (VLT-36).
     address public activeMachine;
 
@@ -103,15 +106,6 @@ contract AgentVault {
     event Deposited(address indexed from, uint256 amount);
     event PolicySet(uint64 policyEpoch);
     event PaymentRequested(bytes32 instructionId);
-    event Settled(
-        address indexed to,
-        uint256 value,
-        uint256 fee,
-        bytes32 nonce,
-        uint64 policyEpoch,
-        bytes32 resourceHash,
-        bytes32 requestId
-    );
     event Withdrawn(address indexed to, uint256 amount);
     event Paused();
     event Unpaused();
@@ -126,7 +120,7 @@ contract AgentVault {
         _;
     }
 
-    /// @dev Minimal non-reentrancy guard for the fund-moving paths.
+    /// @dev Minimal non-reentrancy guard for the fund-moving path (`withdraw`).
     modifier nonReentrant() {
         require(_reentry == 1, "Vault: reentrant");
         _reentry = 2;
@@ -140,21 +134,15 @@ contract AgentVault {
 
     /// @param _usdt0 Immutable USDT0 token address (§6). Must have code and a
     ///        decimal count representable by the §6.2 profile (≤ 8).
-    /// @param _feeBps Immutable fee in basis points (≤ 10000).
-    /// @param _feeRecipient Immutable fee recipient (non-zero).
     /// @param _extReg TEE extension registry.
     /// @param _machineReg TEE machine registry.
     constructor(
         address _usdt0,
-        uint16 _feeBps,
-        address _feeRecipient,
         ITeeExtensionRegistry _extReg,
         ITeeMachineRegistry _machineReg
     ) {
         require(_usdt0 != address(0), "Vault: zero token");
         require(_usdt0.code.length > 0, "Vault: token has no code");
-        require(_feeBps <= BPS_DENOMINATOR, "Vault: fee too high");
-        require(_feeRecipient != address(0), "Vault: zero fee recipient");
         require(address(_extReg) != address(0) && address(_extReg).code.length > 0, "Vault: bad ext registry");
         require(
             address(_machineReg) != address(0) && address(_machineReg).code.length > 0,
@@ -163,8 +151,6 @@ contract AgentVault {
         require(IERC20(_usdt0).decimals() <= 8, "Vault: unsupported decimals"); // §6.2
 
         USDT0 = _usdt0;
-        feeBps = _feeBps;
-        feeRecipient = _feeRecipient;
         TEE_EXTENSION_REGISTRY = _extReg;
         TEE_MACHINE_REGISTRY = _machineReg;
         _deployer = msg.sender;
@@ -206,14 +192,22 @@ contract AgentVault {
     // Deposit (VLT-07/08)
     // ------------------------------------------------------------------
 
-    /// @notice Deposits USDT0 and increases `balance` by the amount actually
+    /// @notice The Vault's live USDT0 token balance — the single source of truth for
+    ///         its monetary exposure (VLT-21). Post-pivot there is no recorded
+    ///         accumulator: settlement moves real USDT0 through the token and the
+    ///         view-only `isValidSignature` (VLT-27) never writes balance state, so
+    ///         the live token balance is the only honest figure.
+    function balance() public view returns (uint256) {
+        return IERC20(USDT0).balanceOf(address(this));
+    }
+
+    /// @notice Deposits USDT0 into the Vault so `balance()` reflects the amount
     ///         received (VLT-07). Not payable — bare native value reverts (VLT-08).
     function deposit(uint256 amount) external {
         require(amount > 0, "Vault: zero deposit");
         uint256 pre = IERC20(USDT0).balanceOf(address(this));
         _safeTransferFrom(msg.sender, address(this), amount);
         uint256 received = IERC20(USDT0).balanceOf(address(this)) - pre;
-        balance += received;
         emit Deposited(msg.sender, received);
     }
 
@@ -266,71 +260,52 @@ contract AgentVault {
     }
 
     // ------------------------------------------------------------------
-    // Settle (VLT-15…30)
+    // EIP-1271 authorizer (VLT-15/16/27/31) — the settlement surface
     // ------------------------------------------------------------------
 
-    /// @notice Verifies a registered-TEE PaymentAuthorization and settles it
-    ///         exactly. Permissionless (VLT-30); the submitter has zero
-    ///         discretion. Reverts while paused (VLT-31).
-    /// @param auth The §3 authorization tuple.
-    /// @param sig  The 65-byte §3 signature (vRaw ∈ {0,1}).
-    function settle(PaymentAuthorizationLib.PaymentAuthorization calldata auth, bytes calldata sig)
-        external
-        nonReentrant
-    {
-        require(!paused, "Vault: paused"); // VLT-31
+    /// @notice EIP-1271 authorizer the settlement token calls (through OZ
+    ///         `SignatureChecker` via `STATICCALL`) to decide whether this Vault
+    ///         authorizes a payment (§3, VLT-15/16/27/31).
+    /// @param hash      The settlement token's EIP-712 digest (raw, un-prefixed);
+    ///                  the token binds the exact `from`=Vault / `to` / `value`
+    ///                  into it (VLT-17, token-enforced).
+    /// @param signature The pinned machine's 65-byte `r‖s‖v` signature.
+    /// @return `0x1626ba7e` iff the Vault is not paused AND the signer recovered
+    ///         under the TEE `/sign` (EIP-191) convention is the pinned
+    ///         `activeMachine`, registry-attested `PRODUCTION`, and a member of
+    ///         this Vault's extension; otherwise `0xffffffff`.
+    /// @dev View-only authorizer (VLT-27): reads only `paused`, `activeMachine`,
+    ///      `_extensionId`, and two `view` registry lookups — no state change, no
+    ///      state-changing/reentrant call. The registry reads are `view`, so they
+    ///      succeed under the token's `SignatureChecker` `STATICCALL`. `tryRecover`
+    ///      (not `recover`) is used so a malformed signature yields an invalid
+    ///      answer rather than a revert — the correct behavior for an EIP-1271
+    ///      responder (VLT-15; PoC `POC_NOTE.md` §2). The EIP-191 prefix is applied
+    ///      HERE, on the raw digest the token passes — the one load-bearing
+    ///      hash-domain handoff (§3).
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
+        if (paused) return INVALID; // VLT-31
 
-        // VLT-15: reconstruct authBytes+digest and recover the signer.
-        address signer = auth.recoverSigner(sig);
+        (address signer, ECDSA.RecoverError err,) =
+            ECDSA.tryRecover(MessageHashUtils.toEthSignedMessageHash(hash), signature);
+        if (err != ECDSA.RecoverError.NoError) return INVALID; // VLT-15: answer, don't throw
 
-        // VLT-16: signer must be the pinned machine, attested PRODUCTION, and a
-        // member of this Vault's extension.
-        require(signer == activeMachine, "Vault: signer not active machine");
-        require(
-            TEE_MACHINE_REGISTRY.getTeeMachineStatus(signer) == STATUS_PRODUCTION,
-            "Vault: signer not production"
-        );
-        require(TEE_MACHINE_REGISTRY.getExtensionId(signer) == _extensionId, "Vault: signer wrong extension");
+        if (signer != activeMachine) return INVALID; // VLT-16: pinned machine
 
-        // VLT-17: domain binding.
-        require(auth.profile == PaymentAuthorizationLib.PROFILE, "Vault: bad profile");
-        require(auth.vault == address(this), "Vault: bad vault");
-        require(auth.chainId == block.chainid, "Vault: bad chain");
+        // VLT-16: static (view) registry reads — the recovered signer must be
+        // attested PRODUCTION and a member of this Vault's extension.
+        if (TEE_MACHINE_REGISTRY.getTeeMachineStatus(signer) != STATUS_PRODUCTION) return INVALID;
+        if (TEE_MACHINE_REGISTRY.getExtensionId(signer) != _extensionId) return INVALID;
 
-        // VLT-18: policy epoch must match the current on-chain epoch.
-        require(auth.policyEpoch == policyEpoch, "Vault: stale epoch");
-
-        // VLT-19: validity window.
-        require(block.timestamp >= auth.validAfter, "Vault: not yet valid");
-        require(block.timestamp < auth.validBefore, "Vault: expired");
-
-        // VLT-20: nonce replay.
-        require(!consumedNonce[auth.nonce], "Vault: nonce consumed");
-
-        // VLT-22/25: fee math and deposited-balance bound.
-        uint256 fee = (auth.value * feeBps) / BPS_DENOMINATOR;
-        uint256 totalDebit = auth.value + fee;
-        require(totalDebit <= balance, "Vault: insufficient balance");
-
-        // VLT-26: effects BEFORE interactions (checks-effects-interactions).
-        consumedNonce[auth.nonce] = true;
-        balance -= totalDebit;
-
-        // VLT-27/28: interactions — value to the vendor, fee to the recipient.
-        _safeTransfer(auth.to, auth.value);
-        if (fee > 0) {
-            _safeTransfer(feeRecipient, fee);
-        }
-
-        // VLT-29.
-        emit Settled(auth.to, auth.value, fee, auth.nonce, auth.policyEpoch, auth.resourceHash, auth.requestId);
+        return MAGIC_VALUE; // VLT-15
     }
 
     // ------------------------------------------------------------------
     // Pause / withdraw (escape hatch — VLT-31/32/33/34)
     // ------------------------------------------------------------------
 
-    /// @notice Pauses settle and requestPayment. Owner-only (VLT-04/11/31).
+    /// @notice Pauses settlement authorization and requestPayment. Owner-only
+    ///         (VLT-04/11/31).
     function pause() external onlyOwner {
         paused = true;
         emit Paused();
@@ -342,13 +317,14 @@ contract AgentVault {
         emit Unpaused();
     }
 
-    /// @notice Withdraws USDT0 to the Owner. Debits `balance` before transfer and
-    ///         is non-reentrant (VLT-32). No precondition beyond Owner origin and
-    ///         sufficient balance (VLT-34); works while paused (VLT-31).
+    /// @notice Withdraws USDT0 to the Owner. Bounded by the live token balance
+    ///         (VLT-33); the SafeERC20 transfer is the atomic debit (VLT-32 — the
+    ///         Vault holds no accumulator to decrement) and the call is
+    ///         non-reentrant. No precondition beyond Owner origin and a sufficient
+    ///         live balance (VLT-34); works while paused (VLT-31).
     function withdraw(uint256 amount) external onlyOwner nonReentrant {
-        require(amount <= balance, "Vault: insufficient balance"); // VLT-33
-        balance -= amount; // effect before interaction (VLT-32)
-        _safeTransfer(owner, amount);
+        require(amount <= balance(), "Vault: insufficient balance"); // VLT-33
+        _safeTransfer(owner, amount); // token transfer is the atomic debit (VLT-32)
         emit Withdrawn(owner, amount);
     }
 
@@ -376,7 +352,7 @@ contract AgentVault {
     }
 
     /// @dev SafeERC20-style transfer: succeeds on empty return (USDT-style) or a
-    ///      `true` bool; reverts on `false` or a failed call (VLT-28).
+    ///      `true` bool; reverts on `false` or a failed call.
     function _safeTransfer(address to, uint256 value) private {
         _callToken(abi.encodeCall(IERC20.transfer, (to, value)));
     }
