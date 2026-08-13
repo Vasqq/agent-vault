@@ -8,7 +8,8 @@
 #   ./scripts/use-chain.sh --help
 #
 # Reads a template from the project root and copies it to .env:
-#   <chain>          → .env.<chain>          (deployed)
+#   <chain>          → .env.<chain>          (private local override), or
+#                      .env.<chain>.example  (safe tracked fallback)
 #   local <chain>    → .env.local.<chain>    (simulated TEE, ngrok proxy)
 # A trailing language sets the LANGUAGE= line.
 set -euo pipefail
@@ -112,6 +113,9 @@ if [[ "$LOCAL" == true ]]; then
     SRC="$PROJECT_DIR/.env.local.$CHAIN"
 else
     SRC="$PROJECT_DIR/.env.$CHAIN"
+    if [[ ! -f "$SRC" && -f "$SRC.example" ]]; then
+        SRC="$SRC.example"
+    fi
 fi
 DST="$PROJECT_DIR/.env"
 

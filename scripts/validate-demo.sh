@@ -54,7 +54,7 @@ done
 # ------------------------------------------------------ PRESENTATION-ONLY --------
 sec "PRESENTATION-ONLY (no payment/settlement logic changed)"
 if [ -f "$BASELINE" ]; then
-  now="$(cd "$PROJECT_DIR" && find go/pkg/x402 contracts go/internal/extension -type f \( -name '*.go' -o -name '*.sol' \) -print0 | sort -z | xargs -0 shasum -a 256)"
+  now="$(cd "$PROJECT_DIR" && find go/pkg/x402 contracts go/internal/extension -type f \( -name '*.go' -o -name '*.sol' \) -print0 | sort -z | xargs -0 env LC_ALL=C LANG=C shasum -a 256)"
   if diff <(grep '^[0-9a-f]' "$BASELINE") <(printf '%s\n' "$now") >/dev/null 2>&1; then
     ok "protected trees byte-unchanged: go/pkg/x402, contracts/, go/internal/extension"
   else
