@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"sign-extension/pkg/policy"
+	"sign-extension/tools/pkg/fccutils"
 
 	"github.com/ethereum/go-ethereum/accounts"
 	teetypes "github.com/flare-foundation/tee-node/pkg/types"
@@ -357,6 +358,13 @@ type fakePolicySetter struct {
 	activeMachine common.Address
 	activeErr     error
 
+	// consistencyErr is returned by CheckPolicyConsistency — nil (the zero
+	// value) mirrors fccutils.CheckFTDCProxyPolicyConsistency's own contract
+	// for both "in sync" and "lookup uncertain" (only a CONFIRMED mismatch
+	// returns non-nil), so existing tests need no changes to keep passing.
+	consistencyErr   error
+	consistencyCalls int
+
 	calls   int
 	gotBlob []byte
 }
@@ -373,6 +381,11 @@ func (f *fakePolicySetter) SetPolicy(ctx context.Context, blob []byte) (common.H
 	f.calls++
 	f.gotBlob = append([]byte(nil), blob...)
 	return f.instrID, f.reverted, f.err
+}
+
+func (f *fakePolicySetter) CheckPolicyConsistency(ctx context.Context, proxyURL string) error {
+	f.consistencyCalls++
+	return f.consistencyErr
 }
 
 // policyFixture is a throwaway ECIES keypair standing in for the Enclave's
@@ -631,6 +644,92 @@ func TestPolicySet_RevertedSkipsPoll(t *testing.T) {
 	}
 	if actionCalled {
 		t.Fatal("runPolicySet polled /action/result after a revert — there is no instruction to poll for")
+	}
+}
+
+// TestPolicySet_FailsFastOnPolicyOutOfSync is the fix for the recurring FCC
+// "action result 404" during a Coston2 signing-policy rollover: runPolicySet
+// must pre-flight the same fccutils.CheckFTDCProxyPolicyConsistency check
+// the registration path already uses (fccutils/registration.go:139) and
+// fail BEFORE spending gas on SetPolicy — not discover the mismatch only
+// after a wasted on-chain tx and a 30s ActionResult poll that ends in 404.
+func TestPolicySet_FailsFastOnPolicyOutOfSync(t *testing.T) {
+	f := newPolicyFixture(t)
+	actionCalled := false
+	machinePK := teetypes.PubKeyToStruct(&f.priv.PublicKey)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/action/result/") {
+			actionCalled = true
+		}
+		if r.URL.Path == "/info" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(teetypes.SignedTeeInfoResponse{
+				TeeInfoResponse: teetypes.TeeInfoResponse{MachineData: teetypes.MachineData{PublicKey: machinePK}},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer proxy.Close()
+
+	ps := &fakePolicySetter{epoch: 6, instrID: common.HexToHash("0xaaaa"), consistencyErr: fccutils.ErrPolicyOutOfSync}
+	ownerPrv, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("generate owner key: %v", err)
+	}
+	owner := crypto.PubkeyToAddress(ownerPrv.PublicKey)
+	vault := common.HexToAddress("0x00000000000000000000000000000000000dEE")
+	vendor := common.HexToAddress("0x00000000000000000000000000000000000bEE")
+
+	_, err = runPolicySet(context.Background(), ps, proxy.URL, owner, vault, 114, ownerPrv, testPolicyRules(vendor))
+	if err == nil {
+		t.Fatal("runPolicySet with an out-of-sync FTDC proxy: got nil error, want a fail-fast rejection")
+	}
+	if !errors.Is(err, fccutils.ErrPolicyOutOfSync) {
+		t.Fatalf("runPolicySet error = %v, want it to wrap fccutils.ErrPolicyOutOfSync", err)
+	}
+	if ps.consistencyCalls != 1 {
+		t.Fatalf("CheckPolicyConsistency called %d times, want exactly 1", ps.consistencyCalls)
+	}
+	if ps.calls != 0 {
+		t.Fatalf("SetPolicy called %d times, want 0 (no gas spent submitting into a confirmed rollover)", ps.calls)
+	}
+	if actionCalled {
+		t.Fatal("runPolicySet polled /action/result after an out-of-sync pre-flight rejection — there is no instruction to poll for")
+	}
+}
+
+// TestPolicySet_ProceedsWhenPolicyConsistencyOK proves the pre-flight is not
+// a blanket block: when CheckPolicyConsistency reports nil (the same value
+// fccutils.CheckFTDCProxyPolicyConsistency returns for both a confirmed
+// in-sync state AND an uncertain lookup — RPC down, proxy not up yet), the
+// policy update proceeds exactly as before this fix.
+func TestPolicySet_ProceedsWhenPolicyConsistencyOK(t *testing.T) {
+	f := newPolicyFixture(t)
+	proxy := f.proxyServer(t, 1, "")
+	defer proxy.Close()
+
+	ps := &fakePolicySetter{epoch: 6, instrID: common.HexToHash("0xaaaa"), activeMachine: crypto.PubkeyToAddress(f.priv.PublicKey)}
+	ownerPrv, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("generate owner key: %v", err)
+	}
+	owner := crypto.PubkeyToAddress(ownerPrv.PublicKey)
+	vault := common.HexToAddress("0x00000000000000000000000000000000000dEE")
+	vendor := common.HexToAddress("0x00000000000000000000000000000000000bEE")
+
+	newEpoch, err := runPolicySet(context.Background(), ps, proxy.URL, owner, vault, 114, ownerPrv, testPolicyRules(vendor))
+	if err != nil {
+		t.Fatalf("runPolicySet with an in-sync/uncertain consistency check: %v", err)
+	}
+	if newEpoch != 7 {
+		t.Fatalf("newEpoch = %d, want 7", newEpoch)
+	}
+	if ps.consistencyCalls != 1 {
+		t.Fatalf("CheckPolicyConsistency called %d times, want exactly 1 (the pre-flight must still run on the happy path)", ps.consistencyCalls)
+	}
+	if ps.calls != 1 {
+		t.Fatalf("SetPolicy called %d times, want 1", ps.calls)
 	}
 }
 
