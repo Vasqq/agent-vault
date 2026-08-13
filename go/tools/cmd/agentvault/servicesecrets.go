@@ -22,7 +22,10 @@ import (
 
 const serviceSecretsVersion = 1
 
-var serviceGasTargetWei = big.NewInt(1_000_000_000_000_000_000)
+// Three C2FLR covers the approved two-phase rule lab's eleven Gateway
+// requests and seven Vendor settlements at the live-measured Coston2 maximum
+// transaction costs, with headroom for fee movement during the lab.
+var serviceGasTargetWei = big.NewInt(3_000_000_000_000_000_000)
 
 type serviceSecrets struct {
 	SchemaVersion     int    `json:"schemaVersion"`

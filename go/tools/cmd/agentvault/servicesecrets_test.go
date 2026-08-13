@@ -99,7 +99,7 @@ func (f *keyedNativeFunder) Transfer(_ context.Context, _ *ecdsa.PrivateKey, to 
 	return common.HexToHash("0x1"), nil
 }
 
-func TestFundServiceKeys_TopsUpOnlyShortfallToOneC2FLR(t *testing.T) {
+func TestFundServiceKeys_TopsUpOnlyShortfallToTarget(t *testing.T) {
 	owner, _ := crypto.GenerateKey()
 	a := common.HexToAddress("0x1001")
 	b := common.HexToAddress("0x1002")
@@ -113,6 +113,26 @@ func TestFundServiceKeys_TopsUpOnlyShortfallToOneC2FLR(t *testing.T) {
 	}
 	if _, ok := funder.transfers[b]; ok {
 		t.Fatal("funded service above target")
+	}
+}
+
+func TestServiceGasTarget_CoversApprovedRuleLabBurst(t *testing.T) {
+	// The approved two-phase rule lab can submit up to 11 Gateway requests
+	// and 7 Vendor settlements. Live Coston2 evidence measured maximum costs
+	// of about 0.175 C2FLR and 0.311 C2FLR respectively.
+	tests := []struct {
+		name       string
+		operations int64
+		maxCostWei int64
+	}{
+		{name: "Gateway", operations: 11, maxCostWei: 175_000_000_000_000_000},
+		{name: "Vendor", operations: 7, maxCostWei: 311_000_000_000_000_000},
+	}
+	for _, tc := range tests {
+		need := new(big.Int).Mul(big.NewInt(tc.operations), big.NewInt(tc.maxCostWei))
+		if serviceGasTargetWei.Cmp(need) <= 0 {
+			t.Errorf("service gas target = %s wei, want more than %s wei for %s's approved rule-lab operations", serviceGasTargetWei, need, tc.name)
+		}
 	}
 }
 
