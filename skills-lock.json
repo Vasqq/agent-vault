@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "skills": {
+    "create-readme": {
+      "source": "github/awesome-copilot",
+      "sourceType": "github",
+      "skillPath": "skills/create-readme/SKILL.md",
+      "computedHash": "d0ece1b2164ce1376e4ab6e98d6ac079df3a2a94f5f02224362b6a1ce2516ae9"
+    },
+    "humanizer": {
+      "source": "blader/humanizer",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "7f032c368d4355fb237e1980d73d7febe5bc1a03bad3de74a3d4a918e8940cd1"
+    },
+    "presentation-creator": {
+      "source": "getsentry/skills",
+      "sourceType": "github",
+      "skillPath": "skills/presentation-creator/SKILL.md",
+      "computedHash": "5699d98ceba1ca862be21aa6bbf51bf41331c43725047962784ced369df70ee5"
+    },
+    "startup-pitch": {
+      "source": "ferdinandobons/startup-skill",
+      "ref": "main",
+      "sourceType": "github",
+      "skillPath": "startup-pitch/SKILL.md",
+      "computedHash": "f47e9612678d262190d642f49fe47cf1092e37f411ad3f9c1f2125b6e5883993"
+    },
+    "yc-pitch-deck": {
+      "source": "guia-matthieu/clawfu-skills",
+      "ref": "main",
+      "sourceType": "github",
+      "skillPath": "skills/startup/yc-pitch-deck/SKILL.md",
+      "computedHash": "d8ded4f5875c6ae7321783f9aa945dce3d17381433dba3e75075ef5563627704"
+    }
+  }
+}
