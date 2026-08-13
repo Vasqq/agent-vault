@@ -437,6 +437,14 @@ type policySetter interface {
 	PolicyEpoch(ctx context.Context) (uint64, error)
 	ActiveMachine(ctx context.Context) (common.Address, error)
 	SetPolicy(ctx context.Context, blob []byte) (instructionID common.Hash, reverted bool, err error)
+	// CheckPolicyConsistency mirrors fccutils/registration.go's pre-flight
+	// (RegisterNode's fail-fast before RequestFTDCAvailabilityCheck): confirm
+	// the FTDC proxy's signing policy isn't out of sync with the on-chain
+	// reward epoch before SetPolicy spends gas and the enclave poll can 404
+	// "no round" during a rollover. Returns nil when in sync, or when the
+	// lookup itself is uncertain (fccutils.CheckFTDCProxyPolicyConsistency's
+	// own contract) — only a CONFIRMED mismatch returns a non-nil error.
+	CheckPolicyConsistency(ctx context.Context, proxyURL string) error
 }
 
 // buildPolicyJSON composes the §2 policy JSON blob — mirrors x402-demo's
@@ -533,6 +541,16 @@ func runPolicySet(ctx context.Context, ps policySetter, proxyURL string, owner, 
 		return 0, fmt.Errorf("ECIES-encrypt policy to the enclave: %w", err)
 	}
 
+	// Pre-flight, mirroring fccutils/registration.go:139's fail-fast: if the
+	// FTDC proxy's signing policy is out of sync with the on-chain reward
+	// epoch (a Coston2 signing-policy rollover), the enclave's later poll for
+	// acceptance will 404 "no round". Check before SetPolicy spends gas and
+	// advances policyEpoch, instead of discovering the mismatch only after a
+	// wasted on-chain tx and a 30s ActionResult poll.
+	if err := ps.CheckPolicyConsistency(ctx, proxyURL); err != nil {
+		return 0, err
+	}
+
 	instrID, reverted, err := ps.SetPolicy(ctx, blob)
 	if err != nil {
 		return 0, fmt.Errorf("submit setPolicy: %w", err)
@@ -585,6 +603,14 @@ func (c *chainPolicySetter) ActiveMachine(ctx context.Context) (common.Address, 
 		return common.Address{}, err
 	}
 	return out[0].(common.Address), nil
+}
+
+// CheckPolicyConsistency delegates to the same fccutils helper the
+// registration path already uses (fccutils/registration.go:139) — c.s is
+// the *support.Support this setter was constructed with, so no new chain
+// wiring is needed here beyond what chainPolicySetter already holds.
+func (c *chainPolicySetter) CheckPolicyConsistency(ctx context.Context, proxyURL string) error {
+	return fccutils.CheckFTDCProxyPolicyConsistency(c.s, proxyURL)
 }
 
 func (c *chainPolicySetter) SetPolicy(ctx context.Context, blob []byte) (common.Hash, bool, error) {
