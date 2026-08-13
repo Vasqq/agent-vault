@@ -3,11 +3,114 @@ package support
 import (
 	"encoding/hex"
 	stderrors "errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/crypto"
+	"sign-extension/tools/pkg/configs"
 )
+
+func captureDefaultPrivateKeyStderr(t *testing.T, run func()) string {
+	t.Helper()
+	original := os.Stderr
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = writer
+	defer func() { os.Stderr = original }()
+	run()
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return string(output)
+}
+
+func unsetDefaultPrivateKeyForTest(t *testing.T) {
+	t.Helper()
+	original, existed := os.LookupEnv("DEPLOYMENT_PRIVATE_KEY")
+	if err := os.Unsetenv("DEPLOYMENT_PRIVATE_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if existed {
+			_ = os.Setenv("DEPLOYMENT_PRIVATE_KEY", original)
+			return
+		}
+		_ = os.Unsetenv("DEPLOYMENT_PRIVATE_KEY")
+	})
+}
+
+func TestDefaultPrivateKey_AmbientKeySkipsMissingDotEnvWarning(t *testing.T) {
+	t.Chdir(t.TempDir())
+	keyHex := strings.Repeat("1", 64)
+	t.Setenv("DEPLOYMENT_PRIVATE_KEY", keyHex)
+
+	var gotHex string
+	output := captureDefaultPrivateKeyStderr(t, func() {
+		key, err := DefaultPrivateKey()
+		if err != nil {
+			t.Fatalf("DefaultPrivateKey: %v", err)
+		}
+		gotHex = hex.EncodeToString(crypto.FromECDSA(key))
+	})
+	if gotHex != keyHex {
+		t.Fatalf("key = %s, want ambient key %s", gotHex, keyHex)
+	}
+	if strings.Contains(output, "Error loading .env") {
+		t.Fatalf("valid ambient key still attempted noisy .env loading:\n%s", output)
+	}
+}
+
+func TestDefaultPrivateKey_LoadsDotEnvWhenAmbientKeyMissing(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	unsetDefaultPrivateKeyForTest(t)
+	keyHex := strings.Repeat("2", 64)
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("DEPLOYMENT_PRIVATE_KEY="+keyHex+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := DefaultPrivateKey()
+	if err != nil {
+		t.Fatalf("DefaultPrivateKey: %v", err)
+	}
+	if got := hex.EncodeToString(crypto.FromECDSA(key)); got != keyHex {
+		t.Fatalf("key = %s, want .env key %s", got, keyHex)
+	}
+}
+
+func TestDefaultPrivateKey_NoKeyPreservesExplicitHardhatFallback(t *testing.T) {
+	t.Chdir(t.TempDir())
+	unsetDefaultPrivateKeyForTest(t)
+
+	var gotIsFallback bool
+	output := captureDefaultPrivateKeyStderr(t, func() {
+		key, err := DefaultPrivateKey()
+		if err != nil {
+			t.Fatalf("DefaultPrivateKey: %v", err)
+		}
+		gotIsFallback = key == configs.PrvWithFunds
+	})
+	if !gotIsFallback {
+		t.Fatal("missing key did not retain the explicit Hardhat development fallback")
+	}
+	for _, want := range []string{"using hardcoded Hardhat dev key", "only has funds on local devnets"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("fallback warning missing %q:\n%s", want, output)
+		}
+	}
+}
 
 // mockDataError implements the ErrorData() interface used by go-ethereum
 // JSON-RPC error types.
@@ -16,7 +119,7 @@ type mockDataError struct {
 	data interface{}
 }
 
-func (e *mockDataError) Error() string        { return e.msg }
+func (e *mockDataError) Error() string          { return e.msg }
 func (e *mockDataError) ErrorData() interface{} { return e.data }
 
 // makeRevertHex creates valid ABI-encoded Error(string) revert data as hex.

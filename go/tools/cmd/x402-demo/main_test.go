@@ -2,6 +2,7 @@ package main
 
 import (
 	"math/big"
+	"os"
 	"strings"
 	"testing"
 
@@ -12,6 +13,20 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 )
+
+func TestServerModeDoesNotLogXPaymentBearer(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	if strings.Contains(text, `logger.Infof("  X-PAYMENT (server): %s", header)`) {
+		t.Fatal("server-mode demo logs the full X-PAYMENT bearer payload")
+	}
+	if !strings.Contains(text, `logger.Infof("  X-PAYMENT (server): [REDACTED]")`) {
+		t.Fatal("server-mode demo does not retain a safe redacted X-PAYMENT marker")
+	}
+}
 
 // TestFacPayloadMatchesSignedAuth proves the driver settles EXACTLY what the
 // machine signed: a locally-signed standard EIP-3009 authorization is run through

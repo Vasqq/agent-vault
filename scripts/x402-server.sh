@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Bring up Flare's UNMODIFIED reference x402 HTTP server (../flare-hardhat-starter
-# scripts/x402/server.ts) pointed at OUR on-chain token / facilitator / payee, so the
+# Bring up Flare's UNMODIFIED reference x402 HTTP server (the externally cached,
+# exact-commit scripts/x402/server.ts) pointed at OUR on-chain token / facilitator / payee, so the
 # branded demo's agent can pay a REAL x402 endpoint end-to-end (GET → 402 → X-PAYMENT
 # → 200 + data). The server code is used byte-for-byte — only env config is supplied.
 # It hardcodes premium-data at $0.10 (BigInt(100000)); the demo adapts its private
@@ -10,32 +10,41 @@
 #   ./scripts/x402-server.sh
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SERVER_REPO="${SERVER_REPO:-$PROJECT_DIR/../flare-hardhat-starter}"
+if [[ -n "${SERVER_REPO:-}" ]]; then
+  SERVER_REPO="$("$PROJECT_DIR/scripts/setup-x402-reference.sh" --repo "$SERVER_REPO")"
+else
+  SERVER_REPO="$("$PROJECT_DIR/scripts/setup-x402-reference.sh")"
+fi
+
+CALLER_USDT0_SET="${USDT0+x}"
+CALLER_USDT0="${USDT0-}"
+CALLER_FACILITATOR_SET="${FACILITATOR+x}"
+CALLER_FACILITATOR="${FACILITATOR-}"
+CALLER_VENDOR_KEY="${AGENTVAULT_VENDOR_KEY-}"
 
 [[ -f "$PROJECT_DIR/.env" ]] && set -a && . "$PROJECT_DIR/.env" && set +a
 [[ -f "$PROJECT_DIR/config/coston2/x402-demo.env" ]] && set -a && . "$PROJECT_DIR/config/coston2/x402-demo.env" && set +a
+unset DEPLOYMENT_PRIVATE_KEY PRIVATE_KEY AGENTVAULT_RELAY_KEY PROXY_PRIVATE_KEY
+
+if [[ "$CALLER_USDT0_SET" == x ]]; then
+  USDT0="$CALLER_USDT0"
+fi
+if [[ "$CALLER_FACILITATOR_SET" == x ]]; then
+  FACILITATOR="$CALLER_FACILITATOR"
+fi
 
 USDT0="${USDT0:?set USDT0 (deployed SettlementUSDT0) — see config/coston2/x402-demo.env}"
 FACILITATOR="${FACILITATOR:?set FACILITATOR (deployed X402Facilitator)}"
 VENDOR="${VENDOR:-0x2222222222222222222222222222222222222222}"
 RPC="${CHAIN_URL:-https://coston2-api.flare.network/ext/C/rpc}"
 PORT="${X402_PORT:-3402}"
-KEY="${DEPLOYMENT_PRIVATE_KEY:?set DEPLOYMENT_PRIVATE_KEY in .env (the server settle-relay wallet)}"
+KEY="${CALLER_VENDOR_KEY:?set AGENTVAULT_VENDOR_KEY to the Vendor gas-only settlement key}"
 case "$KEY" in 0x*) : ;; *) KEY="0x$KEY" ;; esac
 
-[[ -d "$SERVER_REPO" ]] || { echo "reference x402 server repo not found: $SERVER_REPO (set SERVER_REPO)" >&2; exit 1; }
 cd "$SERVER_REPO"
-if [[ ! -x node_modules/.bin/ts-node ]]; then
-  echo "reference-server deps missing — installing (yarn) …"
-  npx --yes yarn@1.22.22 install --frozen-lockfile
-fi
 
 echo "── Flare reference x402 server (UNMODIFIED) ──"
-if git -C "$SERVER_REPO" diff --quiet -- scripts/x402/server.ts 2>/dev/null; then
-  echo "  scripts/x402/server.ts: pristine / unmodified ✓"
-else
-  echo "  WARNING: scripts/x402/server.ts has LOCAL MODIFICATIONS — the unmodified-server claim would be false!" >&2
-fi
+echo "  commit a094d7c806641ec1429dec0c81748e9f117ac718; scripts/x402/server.ts verified pristine ✓"
 echo "  token=$USDT0  facilitator=$FACILITATOR  payee=$VENDOR  port=$PORT  (premium-data = \$0.10)"
 
 exec env \
