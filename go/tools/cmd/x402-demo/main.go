@@ -633,7 +633,7 @@ func main() {
 				if err != nil {
 					fccutils.FatalWithCause(err)
 				}
-				logger.Infof("  X-PAYMENT (server): %s", header)
+				logger.Infof("  X-PAYMENT (server): [REDACTED]")
 				beforeV = vaultBalance()
 				st2, body2, hdr := httpGet(resURL, header)
 				if st2 != http.StatusOK {

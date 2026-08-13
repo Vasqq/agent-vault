@@ -92,10 +92,13 @@ func DefaultSupport(AddressesFilePath, chainNodeURL string) (*Support, error) {
 }
 
 func DefaultPrivateKey() (*ecdsa.PrivateKey, error) {
-	if err := godotenv.Load(); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: Error loading .env file: %v\n", err)
-	}
 	privKeyString := os.Getenv("DEPLOYMENT_PRIVATE_KEY")
+	if privKeyString == "" {
+		if err := godotenv.Load(); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: Error loading .env file: %v\n", err)
+		}
+		privKeyString = os.Getenv("DEPLOYMENT_PRIVATE_KEY")
+	}
 
 	if privKeyString == "" {
 		fmt.Fprintln(os.Stderr, "WARNING: DEPLOYMENT_PRIVATE_KEY not set — using hardcoded Hardhat dev key")
