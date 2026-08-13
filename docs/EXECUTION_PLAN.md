@@ -1296,3 +1296,550 @@ only dependent edit removed the deleted `TASK0_REPORT.md` citation from
 59/59, checkpoint-1 packaging, protected SHA-256 manifest, and staged/working
 frozen-spine diffs. No service was stopped, no Coston2 state changed, and no push
 was made.
+
+---
+
+# Run-your-own teardown/recovery defect (2026-08-13)
+
+**Scope and requirement trace.** The nearest requirements are ONB-01 (finite `up`
+stands up and leaves the local stack running) and ONB-02 (startup prerequisite
+failures are actionable). ONB-10 covers standing recovery guidance for ambiguous
+policy acceptance, not stack lifecycle recovery. No ONB requirement explicitly
+requires standalone teardown or cleanup guidance after a partial `up`; that is an
+uncovered teardown-recovery gap, noted here without inventing a requirement.
+
+**Focused production diff.** README.md and the frozen spine were not touched.
+
+```diff
+diff --git a/scripts/agentvault-up.sh b/scripts/agentvault-up.sh
+index c7ce61e..7f5b247 100755
+--- a/scripts/agentvault-up.sh
++++ b/scripts/agentvault-up.sh
+@@ -121,6 +121,9 @@ log "Logs:        $WORK_DIR/{deploy,server,gateway,tunnel}.log"
+ STASHED_FILES=()
++SERVER_PID=""
++GATEWAY_PID=""
++SERVICES_STARTED=false
+ stash() {
+@@ -135,7 +138,24 @@ unstash_all() {
+   STASHED_FILES=()
+ }
+-trap unstash_all EXIT INT TERM
++on_exit() {
++  local status=$?
++  unstash_all
++  if (( status != 0 )) && [[ "${SERVICES_STARTED:-false}" == "true" ]]; then
++    local pids=()
++    [[ -n "${SERVER_PID:-}" ]] && pids+=("$SERVER_PID")
++    [[ -n "${GATEWAY_PID:-}" ]] && pids+=("$GATEWAY_PID")
++
++    printf '\n[agentvault-up] Recovery after failed startup:\n' >&2
++    ((${#pids[@]} == 0)) || printf '  kill %s\n' "${pids[*]}" >&2
++    printf '  ./scripts/stop-services.sh --chain coston2\n' >&2
++    printf '  agentvault up\n' >&2
++    printf '  # Or retry just TEE registration: ./scripts/post-build.sh\n' >&2
++  fi
++  return "$status"
++}
++trap on_exit EXIT
++trap 'exit 130' INT TERM
+@@ -477,6 +497,7 @@ USDT0="$USDT0" FACILITATOR="$FACILITATOR" VENDOR="$VENDOR" X402_PORT="$SERVER_PO
+ SERVER_PID=$!
++SERVICES_STARTED=true
+ disown
+diff --git a/scripts/stop-services.sh b/scripts/stop-services.sh
+index 56b4b5e..5168305 100755
+--- a/scripts/stop-services.sh
++++ b/scripts/stop-services.sh
+@@ -74,6 +74,9 @@ else
+     export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
+
+     log "Stopping Docker Compose services (chain: $CHAIN)..."
++    # Teardown never starts ext-proxy; this inert value only satisfies
++    # Compose interpolation for the existing service definition during down.
++    export PROXY_PRIVATE_KEY="${PROXY_PRIVATE_KEY:-0x0000000000000000000000000000000000000000000000000000000000000000}"
+     docker compose "${COMPOSE_FILES[@]}" down
+     log "Done."
+ fi
+```
+
+`scripts/test-stop-services.sh` is the new focused integration regression. It
+starts a temporary real Redis Compose stack with the same required-variable
+interpolation, invokes the real teardown with `PROXY_PRIVATE_KEY` removed, and
+checks that no fixture service remains. It also performs a controlled Fix-B
+failure injection by deriving the real `agentvault-up.sh` prefix through its
+EXIT hook, marking PIDs 11111/22222 as post-services state, and forcing `false`.
+This avoids re-running deployment or touching Coston2.
+
+**Fix A RED (corrected fixture, before production change):**
+
+```text
+exit_code=1
+Network tmperjx99oeca_default  Creating
+Network tmperjx99oeca_default  Created
+Container tmperjx99oeca-teardown-fixture-1  Creating
+Container tmperjx99oeca-teardown-fixture-1  Created
+Container tmperjx99oeca-teardown-fixture-1  Starting
+Container tmperjx99oeca-teardown-fixture-1  Started
+Container tmperjx99oeca-teardown-fixture-1  Waiting
+Container tmperjx99oeca-teardown-fixture-1  Healthy
+FAIL: stop-services without PROXY_PRIVATE_KEY exited 15
+[stop-services] Stopping Docker Compose services (chain: local)...
+error while interpolating services.teardown-fixture.environment.[]: required variable PROXY_PRIVATE_KEY is missing a value: fixture requires explicit interpolation
+```
+
+**Fix A GREEN (immediately after the teardown-only placeholder change):**
+
+```text
+exit_code=0
+Network tmph4pltx444j_default  Creating
+Network tmph4pltx444j_default  Created
+Container tmph4pltx444j-teardown-fixture-1  Creating
+Container tmph4pltx444j-teardown-fixture-1  Created
+Container tmph4pltx444j-teardown-fixture-1  Starting
+Container tmph4pltx444j-teardown-fixture-1  Started
+Container tmph4pltx444j-teardown-fixture-1  Waiting
+Container tmph4pltx444j-teardown-fixture-1  Healthy
+PASS: stop-services tears down a Compose stack without a preset PROXY_PRIVATE_KEY
+```
+
+**Fix B controlled failure injection RED, then GREEN:**
+
+```text
+# RED, before the EXIT-aware recovery hook
+exit_code=1
+PASS: stop-services tears down a Compose stack without a preset PROXY_PRIVATE_KEY
+FAIL: post-services up failure omitted recovery guidance kill\ 11111\ 22222
+[agentvault-up] Result file: <temporary-fixture>/.agentvault-up/result.json
+[agentvault-up] Logs:        <temporary-fixture>/.agentvault-up/{deploy,server,gateway,tunnel}.log
+
+# GREEN, after the recovery hook
+exit_code=0
+PASS: stop-services tears down a Compose stack without a preset PROXY_PRIVATE_KEY
+PASS: post-services up failure prints tracked recovery commands
+```
+
+**Checkpoint-1 packaging/security invariant.** The literal command in the
+canonical dirty workspace was run first and was blocked only by Liam's unrelated
+in-progress README.md refactor, which this change was forbidden to touch:
+
+```text
+$ ./scripts/test-checkpoint1-packaging.sh
+FAIL: README drops the selected MCP client between preflight and up (README.md)
+FAIL: README does not use the approved shared-indexer wording (README.md)
+2 checkpoint-1 packaging assertion(s) failed
+exit=1
+```
+
+To isolate this patch, a temporary clone at committed HEAD (clean README.md) was
+overlaid with the two changed production scripts and the focused test, then the
+same command was run under Node `v22.14.0`:
+
+```text
+$ ./scripts/test-checkpoint1-packaging.sh
+PASS: checkpoint-1 cloneable-package fixtures
+exit=0
+```
+
+Thus this patch preserves the enforced no-fallback forms in
+`docker-compose.yaml` and `scripts/start-services.sh`, and preserves ephemeral
+proxy-key generation in `scripts/agentvault-up.sh`. No persisted proxy key was
+introduced. The canonical all-files gate cannot honestly be called green until
+the separate README.md work restores its two assertions.
+
+**Real-world orphan reproduction before cleanup.** `PROXY_PRIVATE_KEY` was
+confirmed unset. The live project and listeners were:
+
+```text
+CONTAINER ID   NAMES                                                     STATUS          PORTS                                                           project
+45cc42121096   agent-vault-readmecheck-20260813-112450-extension-tee-1   Up 42 minutes   5501/tcp, 7701-7702/tcp                                         agent-vault-readmecheck-20260813-112450
+26f961f95234   agent-vault-readmecheck-20260813-112450-ext-proxy-1       Up 42 minutes   6661-6662/tcp, 0.0.0.0:6673->6663/tcp, 0.0.0.0:6674->6664/tcp   agent-vault-readmecheck-20260813-112450
+9c4506b666f4   agent-vault-readmecheck-20260813-112450-redis-1           Up 42 minutes   127.0.0.1:6382->6379/tcp                                        agent-vault-readmecheck-20260813-112450
+
+port 3402: node PID 77529, TCP *:3402 (LISTEN)
+port 6674: com.docker PID 60872, TCP *:6674 (LISTEN)
+port 8790: agentvault-gateway PID 77694, TCP *:8790 (LISTEN)
+tmux: avjudge (one window)
+~/.agentvault: present, mode 0700
+```
+
+The direct no-key reproduction and the old judge-clone teardown both failed
+before changing state:
+
+```text
+$ env -u PROXY_PRIVATE_KEY docker compose -f docker-compose.yaml -f docker-compose.coston2.yaml config
+error while interpolating services.ext-proxy.environment.[]: required variable PROXY_PRIVATE_KEY is missing a value: set PROXY_PRIVATE_KEY to a separate ephemeral proxy key
+exit=15
+
+$ env -u PROXY_PRIVATE_KEY ./scripts/stop-services.sh --chain coston2
+[stop-services] Stopping Docker Compose services (chain: coston2)...
+error while interpolating services.ext-proxy.environment.[]: required variable PROXY_PRIVATE_KEY is missing a value: set PROXY_PRIVATE_KEY to a separate ephemeral proxy key
+exit=15
+
+containers after old path:
+agent-vault-readmecheck-20260813-112450-extension-tee-1 | Up 42 minutes
+agent-vault-readmecheck-20260813-112450-ext-proxy-1 | Up 42 minutes
+agent-vault-readmecheck-20260813-112450-redis-1 | Up 42 minutes
+```
+
+**Real-world fixed teardown and cleanup.** Because the fixed script lives only
+in the canonical source repo while the orphan's Compose labels name the judge
+clone, validation supplied that explicit existing project name; the judge clone
+was not edited:
+
+```text
+$ COMPOSE_PROJECT_NAME=agent-vault-readmecheck-20260813-112450 env -u PROXY_PRIVATE_KEY ./scripts/stop-services.sh --chain coston2
+[stop-services] Stopping Docker Compose services (chain: coston2)...
+Container agent-vault-readmecheck-20260813-112450-extension-tee-1  Stopped
+Container agent-vault-readmecheck-20260813-112450-extension-tee-1  Removed
+Container agent-vault-readmecheck-20260813-112450-ext-proxy-1  Stopped
+Container agent-vault-readmecheck-20260813-112450-ext-proxy-1  Removed
+Container agent-vault-readmecheck-20260813-112450-redis-1  Stopped
+Container agent-vault-readmecheck-20260813-112450-redis-1  Removed
+[stop-services] Done.
+exit=0
+```
+
+PIDs 77529 and 77694 were sent TERM; the gateway's `go run` parent 77622
+exited/was terminated as part of the same cleanup. Tmux session `avjudge` and
+its stale watcher PID 76826 were terminated; no screen session existed.
+`/Users/liampereira/.agentvault` was renamed, not deleted, to
+`/Users/liampereira/.agentvault.failed-up-20260813-144500`.
+
+**Verified clean end state:**
+
+```text
+agentvault containers (running or stopped): <none>
+target project containers: <none>
+port 3402 listeners: <none>
+port 6674 listeners: <none>
+port 8790 listeners: <none>
+tracked PIDs 77529/77622/77694/76826: <none>
+tmux: no server running
+screen: no sockets found
+~/.agentvault: ABSENT
+recoverable rename: drwx------ /Users/liampereira/.agentvault.failed-up-20260813-144500
+```
+
+**Limitations and assumptions.** Fix B was proven by controlled EXIT-hook
+failure injection, not a second full `agentvault up`, as explicitly required.
+It prints recovery commands but does not automatically kill or tear down a
+failed run. The requested recovery scope tracks the reference server and
+Gateway and stops Compose; the existing optional tunnel process remains
+outside this small fix. The real-world teardown used the orphan's verified
+Compose project label with the canonical fixed script. This run makes only a
+SIMULATED Coston2 lifecycle/recovery claim; it makes no confidentiality or
+hardware-attestation claim. No full run, chain mutation, commit, or push was
+performed.
+
+---
+
+# Rate-limit burst gas-starvation fix (2026-08-13)
+
+**Outcome: IN-BOUNDS.** The frozen policy/settlement spine was not changed.
+The live funded-key experiment isolated the failure to onboarding's service-gas
+provisioning. The existing `agentvault up` Go runner already created and funded
+the dedicated Gateway and Vendor identities, but its target was only 1 C2FLR
+each. The approved two-phase rule lab can consume up to eleven Gateway
+`requestPayment` transactions and seven Vendor settlements before Task 4
+finishes. Live Coston2 maximum transaction costs were approximately 0.175 C2FLR
+and 0.311 C2FLR respectively, so the original one-C2FLR target was insufficient.
+The closest requirements are ONB-08 (the prescribed four-rule lab must make each
+rule reachable) and ONB-17 (Gateway and Vendor use dedicated low-balance service
+keys). ONB-01 is the lifecycle seam through which `up` provisions them.
+
+## Phase 1 — boundary evidence from the failed burst
+
+Live instance: clone
+`/Users/liampereira/Documents/Code/agent-vault-readmecheck-20260813-131112`,
+Vault `0x79D0A8aB8395a6c9f9B98018A932Fd580AA5f2E1`, token
+`0x3B17391c11970aAA29E673D80b9F5F0E65936E3c`, payee
+`0x2222222222222222222222222222222222222222`, policy epoch 2, machine
+`0x7ddeD5dFA7aCB49cCC9F9Bb6Fc562aA59A598979`. Before the funded test,
+Vault/payee balances were `600000`/`400000` atomic USDT0.
+
+- **Client/agent → Gateway:** attempts
+  `fc56b7975d6537bac30da8402fec3a6f`,
+  `65bbcb90acbecaa94b8f2adfe851db10`, and
+  `6d68f33cbd66ae6e6cf1a98add659e70` had distinct mined request transactions
+  and distinct instruction IDs. The next attempts
+  `a0253bff9b63a15cb633ffd4e69b8678` and
+  `bbbb998186b4677721f5d688fcda6ca3` remained `PENDING` with no transaction
+  hash or instruction ID. At the same timestamps, `gateway.log` recorded two
+  `requestPayment: execution reverted` errors. The Gateway EOA had only
+  `0.12438445` C2FLR; the previous successful request transactions had
+  maximum transaction costs of `0.1748493`, `0.1748631`, and `0.1748769`
+  C2FLR. Therefore no fourth/fifth instruction existed for the enclave to
+  resolve; agentpay mapped the relay failure to `ENCLAVE_UNAVAILABLE`.
+- **Gateway → Vault → enclave:** proxy/enclave logs show the three instruction
+  IDs reaching the main queue as `VAULT/REQUEST_PAY`, producing status-200
+  extension results, followed by normal end-tag processing. Owner journal
+  envelopes for all three were `AUTHORIZED`. This rules out enclave
+  unavailability for pulls 1–3.
+- **Enclave authorization → Vendor/facilitator settlement:** pull 1 settlement
+  transaction `0x82e029286041f7d5a073bb01b5851c9a41403620d1a02d96bbfcd242ce1dfa23`
+  mined. Pulls 2–3 failed before broadcast in `server.log`: Vendor balance
+  `0.2958056` C2FLR versus quoted maximum cost `0.31033325` C2FLR,
+  `INSUFFICIENT_FUNDS`. The agent result was consequently
+  `SETTLEMENT_FAILED`; the Owner monitor correctly retained
+  `AUTHORIZED ... settlement=UNVERIFIED`, not a payment claim.
+- **RequestID/nonce collision check:** the successful and two failed
+  settlement payloads carried distinct deterministic context nonces:
+  `0x00e0cf23…4ddc7`, `0x4ad3813b…9b434`, and
+  `0x9bee94f4…ebc15`. `agentpay.random32` uses `crypto/rand`; the frozen
+  enclave consumes RequestIDs before evaluation, so a collision would have
+  refused a later request rather than returning `AUTHORIZED`. No collision
+  occurred.
+
+## Phase 3 — decisive funded-key experiment
+
+The service addresses were derived from the mode-`0600` secret file without
+printing private material: Gateway `0xc16B9C1Ccf224C87AfEf4383311E0790980Ef392`,
+Vendor `0x5AAD4F94263b900273c9806F863Dc18525DC6834`. Their starting balances
+were `0.12438445` and `0.2958056` C2FLR. The Owner funded each with 2 C2FLR,
+without redeploy or policy mutation:
+
+```text
+Gateway funding tx 0x3a40a9b423c0ed3d35c1a41a0bf45bcd10d54f97bb6eb235f0c2f4a54702d0ef
+  value=2 C2FLR status=1 gas=0.0315 C2FLR
+Vendor funding tx  0xa73774644b23e7456909bd5fad5161de5a1cebad8692be5aba4bedc32fb9cd65
+  value=2 C2FLR status=1 gas=0.0315 C2FLR
+```
+
+One preliminary driver run selected a stale MCP process's credential bound to
+a different Vault. Its five pre-authentication `DECLINED` envelopes could not
+decrypt under this Owner and did not exercise or consume policy counters. It is
+discarded as proof. Process-safe selection was corrected by requiring the MCP
+process's public `AGENTVAULT_VAULT` binding to equal the live Vault before using
+its credential; the secret itself was never printed, stored, or passed in a
+command argument.
+
+The corrected direct `agentpay` driver discovered the real reference-server
+terms and made five sequential calls with no pause between completed calls:
+
+```text
+terms scheme=exact network=flare-coston2
+  asset=0x3B17391c11970aAA29E673D80b9F5F0E65936E3c amount=100000
+  payTo=0x2222222222222222222222222222222222222222 resource=/api/premium-data
+pull=1 status=PAID     attempt_id=70a1e63624233fe670848d14772d57b4
+  settlement=0x8b3d847490737e05ea20c654a9b536e2ede2af9c22eb8072f94157485c376470
+pull=2 status=DECLINED attempt_id=2f57942be49f5c5d0688fdd2a081a8d0
+pull=3 status=DECLINED attempt_id=2d28b6f3eb22ced453276f6b6d2269f6
+pull=4 status=DECLINED attempt_id=44182b6b3c0a3ddea365e68851212fe3
+pull=5 status=DECLINED attempt_id=b03aafb5a61c347350dc7113f4fa4f72
+```
+
+The agent-facing output contained only `PAID`/`DECLINED`, public attempt IDs,
+and the PAID transaction hash—no rule or counter. The Owner monitor separately
+verified the current-machine FCC envelope and decrypted
+`failedRuleIds=[rate-limit]` for pulls 2–5. All five Gateway transactions mined
+successfully, the one accepted authorization settled, and no new errors were
+added to `server.log` or `gateway.log`. Vault/payee balances reconciled exactly
+from `600000`/`400000` to `500000`/`500000`; only the single `PAID` moved
+`100000` atomic USDT0 and there was no double-spend.
+
+The prior failed burst had already consumed three rate-counter slots at
+authorization time, even though two downstream settlements failed. Therefore
+the corrected burst had one remaining settlement before the rate ceiling, then
+declined. A stronger clean-epoch rerun was attempted only after restoring both
+service balances to 3 C2FLR. Identical policy submissions mined as epochs 3 and
+4 (transactions `0x77f381fc…573b` and `0xaf4e3ac8…646a3`) but both exact
+instruction IDs remained 404 and absent from proxy/enclave logs. The bounded
+retry was stopped; policy acceptance was not assumed. The live instance now
+retains an honest `UNKNOWN` epoch-4 transition marker and should not be used for
+payments until policy delivery is recovered. This separate external
+instruction-delivery failure prevented a fresh four-PAID-then-decline rerun; it
+does not change the funded epoch-2 result above.
+
+## Test-first fix
+
+RED:
+
+```text
+$ cd go/tools && go test ./cmd/agentvault -run '^TestServiceGasTarget_CoversApprovedRuleLabBurst$' -count=1 -v
+=== RUN   TestServiceGasTarget_CoversApprovedRuleLabBurst
+    servicesecrets_test.go:126: service gas target = 1000000000000000000 wei, want at least 3000000000000000000 wei for the approved rule lab
+--- FAIL: TestServiceGasTarget_CoversApprovedRuleLabBurst (0.00s)
+FAIL
+```
+
+GREEN after changing only the existing onboarding target from 1 to 3 C2FLR:
+
+```text
+$ cd go/tools && go test ./cmd/agentvault -run '^(TestServiceGasTarget_CoversApprovedRuleLabBurst|TestFundServiceKeys_TopsUpOnlyShortfallToTarget|TestScriptUpRunner_Run|TestScriptUpRunner_Run_ScriptFails)$' -count=1 -v
+--- PASS: TestFundServiceKeys_TopsUpOnlyShortfallToTarget
+--- PASS: TestServiceGasTarget_CoversApprovedRuleLabBurst
+--- PASS: TestScriptUpRunner_Run
+--- PASS: TestScriptUpRunner_Run_ScriptFails
+PASS
+ok sign-extension/tools/cmd/agentvault
+```
+
+The regression calculates both approved-lab envelopes: 11 × 0.175 C2FLR for
+Gateway and 7 × 0.311 C2FLR for Vendor, and requires the target to exceed each.
+The existing shortfall test proves `up` transfers only what each identity lacks.
+
+```diff
+diff --git a/go/tools/cmd/agentvault/servicesecrets.go b/go/tools/cmd/agentvault/servicesecrets.go
+@@
+-var serviceGasTargetWei = big.NewInt(1_000_000_000_000_000_000)
++// Three C2FLR covers the approved two-phase rule lab's eleven Gateway
++// requests and seven Vendor settlements at the live-measured Coston2 maximum
++// transaction costs, with headroom for fee movement during the lab.
++var serviceGasTargetWei = big.NewInt(3_000_000_000_000_000_000)
+```
+
+`scripts/test-checkpoint1-packaging.sh` passed in the canonical source worktree:
+
+```text
+PASS: checkpoint-1 cloneable-package fixtures
+checkpoint_exit=0
+```
+
+The full `go test ./cmd/agentvault` command was also attempted but is currently
+blocked only by Liam's unrelated in-progress README refactor: all reported
+failures were README contract assertions. README was not touched for this fix.
+
+## Gas/value accounting and limitations
+
+- Initial service top-ups transferred 4 C2FLR and cost the Owner 0.063 C2FLR
+  gas total.
+- The valid funded burst consumed 0.48647495 C2FLR Gateway gas and
+  0.1732718 C2FLR Vendor gas. Five fixed instruction fees added 0.000005
+  C2FLR of Gateway value.
+- The discarded wrong-credential diagnostic consumed 0.48646715 C2FLR
+  Gateway gas plus 0.000005 C2FLR instruction value; it moved no USDT0.
+- Restoring both services to the new target transferred 2.72603385 C2FLR and
+  cost 0.06628125 C2FLR funding gas. Final service balances are exactly
+  3 C2FLR each.
+- The two bounded policy-delivery probes cost 0.2044458 C2FLR Owner gas plus
+  0.000002 C2FLR instruction value. Total measured transaction gas during
+  the investigation was 1.47994095 C2FLR. Funding transfers are retained
+  service operating balances, not gas expenditure.
+- The 3-C2FLR target is based on the approved lab's bounded operation counts
+  and live 2026-08-13 Coston2 maximum transaction costs. It is testnet
+  provisioning, not a perpetual balance guarantee; unusually large future
+  fee movement or extra tasks can still require a top-up.
+- This is a SIMULATED Coston2 proof. No confidentiality or hardware-attestation
+  claim is made. No redeploy, frozen-spine edit, README edit, commit, or push
+  occurred.
+
+## `policy set` fail-fast on FTDC proxy/on-chain rollover — fixes the recurring 404 (2026-08-13)
+
+### Root cause (verified before fixing)
+
+`runPolicySet` (go/tools/cmd/agentvault/owner.go) submits `setPolicy` and only
+then polls `fccutils.ActionResult` for enclave acceptance. During a Coston2
+signing-policy rollover — the FTDC proxy's last signing policy id lagging or
+leading the on-chain current reward epoch by more than the documented +1
+tolerance (go/tools/pkg/fccutils/policy_consistency.go's `policyInSync`) —
+that poll 404s "no round" after gas is already spent and `policyEpoch` has
+already advanced, landing the CLI in the existing fail-closed
+`RECOVERY_REQUIRED`/`UNKNOWN` transition-marker path (docs/REQUIREMENTS.md
+§5). The registration path already avoids this: `RegisterNode`
+(go/tools/pkg/fccutils/registration.go:139) calls the existing, already-
+tested `CheckFTDCProxyPolicyConsistency(s, ftdcTeeURL)` before its own
+on-chain-consuming call, failing fast with an actionable message instead.
+`runPolicySet` had no equivalent pre-flight — confirmed by reading both call
+sites side by side; this was a wiring gap, not a missing capability.
+
+### Fix
+
+Mirrors the registration call site exactly, reusing the same tested
+`fccutils.CheckFTDCProxyPolicyConsistency` — no new consistency logic:
+
+```diff
+--- a/go/tools/cmd/agentvault/owner.go
++++ b/go/tools/cmd/agentvault/owner.go
+@@ policySetter interface
+    SetPolicy(ctx context.Context, blob []byte) (instructionID common.Hash, reverted bool, err error)
++	CheckPolicyConsistency(ctx context.Context, proxyURL string) error
+@@ runPolicySet, immediately before ps.SetPolicy
++	if err := ps.CheckPolicyConsistency(ctx, proxyURL); err != nil {
++		return 0, err
++	}
+@@ chainPolicySetter
++func (c *chainPolicySetter) CheckPolicyConsistency(ctx context.Context, proxyURL string) error {
++	return fccutils.CheckFTDCProxyPolicyConsistency(c.s, proxyURL)
++}
+```
+
+`chainPolicySetter` already held the `*support.Support` this check needs
+(`c.s`, used to construct it in `runPolicySetCmd`) — no new chain wiring.
+`reconcilePolicySetMarker` already guards on `ps.submitted` (set only inside
+`SetPolicy`), so a pre-submission fail-fast correctly leaves no stale
+incomplete-transition marker — verified by reading, not just assumed.
+
+### Red → green (TDD)
+
+Two tests added to `owner_test.go`, extending the existing `fakePolicySetter`
+test double with a `CheckPolicyConsistency` method (`consistencyErr`,
+`consistencyCalls`):
+
+```text
+$ go test ./cmd/agentvault/... -run TestPolicySet -v
+# RED (before wiring the call into runPolicySet):
+--- FAIL: TestPolicySet_FailsFastOnPolicyOutOfSync (30.03s)
+    owner_test.go:689: runPolicySet error = poll enclave result for setPolicy:
+        action result status not ok, got: 500, want it to wrap fccutils.ErrPolicyOutOfSync
+--- FAIL: TestPolicySet_ProceedsWhenPolicyConsistencyOK (0.00s)
+    owner_test.go:729: CheckPolicyConsistency called 0 times, want exactly 1
+
+# GREEN (after):
+--- PASS: TestPolicySet_FailsFastOnPolicyOutOfSync (0.00s)
+--- PASS: TestPolicySet_ProceedsWhenPolicyConsistencyOK (0.00s)
+--- PASS: TestPolicySet_ComposesClosedSchema (0.00s)
+--- PASS: TestPolicySet_EnclaveRejects (0.00s)
+--- PASS: TestPolicySet_VerifiesEnvelopeBeforeAcceptance (0.00s)
+--- PASS: TestPolicySet_RejectsWrongCurrentMachine (0.00s)
+--- PASS: TestPolicySet_RejectsUnsignedResponse (0.00s)
+--- PASS: TestPolicySet_RevertedSkipsPoll (0.00s)
+--- PASS: TestPolicySet_RejectsInvalidRulesLocally (3 subtests)
+--- PASS: TestPolicySetMarker_SubmittedFailureVersusPresubmitAndSuccess (4 subtests)
+PASS
+```
+
+`TestPolicySet_FailsFastOnPolicyOutOfSync` asserts: error wraps
+`fccutils.ErrPolicyOutOfSync`; `SetPolicy` called 0 times (no gas spent);
+`/action/result` never polled (no wasted 30s). Runtime dropped from 30.03s
+(RED, exhausting the real 15×2s poll backoff) to 0.00s (GREEN) — direct
+evidence the wasted poll is skipped, not just that the error changed.
+`TestPolicySet_ProceedsWhenPolicyConsistencyOK` asserts the pre-flight is not
+a blanket block: `CheckPolicyConsistency` returning nil (the same value the
+real helper returns for both a confirmed in-sync state and an uncertain
+lookup) still reaches `SetPolicy` and returns the correct new epoch.
+
+### Regression guards
+
+- Per-payment path untouched: `go/tools/pkg/fccutils/tee_calls.go` (the
+  shared `repeats = 15` poll constant) and
+  `go/tools/cmd/agentvault-gateway/` are byte-identical (`git diff --stat`
+  empty for both) — no change to gateway's per-payment poll behavior.
+  `go test ./cmd/agentvault-gateway/...` — all relay tests green.
+- Frozen spine untouched: `git diff --stat -- contracts/ go/pkg/x402/
+  go/internal/extension/` empty.
+- Full diff is exactly two files: `owner.go` (+26 lines) and `owner_test.go`
+  (+99 lines) — `git diff --stat` confirmed in isolation from the other,
+  pre-existing uncommitted changes in this working tree (README refactor,
+  the teardown/recovery Fix A+B, `servicesecrets.go`).
+- `go vet ./...` clean, `go build ./...` clean, `go test -count=1 ./...`:
+  every package green except the same `readme_test.go` failures that were
+  already failing before this change — verified by temporarily stashing
+  only `owner.go`/`owner_test.go` (`git stash push -- <paths>`), re-running
+  `go test ./cmd/agentvault/... -run TestREADME`, confirming byte-identical
+  failures, then restoring (`git stash pop`). These are pre-existing gaps
+  between `readme_test.go`'s assertions and the still-in-progress README
+  rewrite, unrelated to this fix; README.md was not touched.
+
+### Limitations
+
+- This closes the gap for `policy set`'s own submission. It does not add a
+  consistency-aware wait to the poll itself (deliberately, per scope: the
+  shared `repeats` constant is per-payment-critical and was left untouched).
+  A rollover that begins strictly between the pre-flight check and the poll
+  completing is a narrower, not-yet-observed race; not addressed here.
+- This is a SIMULATED Coston2 fix, code-level only. No live rollover was
+  reproduced to prove the fix end-to-end against a real 404 — the red/green
+  tests above are the verification, per the task's explicit no-live-rollover
+  constraint. No redeploy, frozen-spine edit, README edit, commit, or push
+  occurred.
