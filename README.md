@@ -39,7 +39,7 @@ that same binary.
 
 **Agent-blind.** Your agent can't see or reason about your limits — so it
 can't be prompt-injected into working around them. It gets back `PAID` or a
-flat `DECLINED` with a public `attempt_id`, never a rule name, a budget, or a counter. `agentvault prompts` (Quickstart step 10) proves this directly: the exact same plain task
+flat `DECLINED` with a public `attempt_id`, never a rule name, a budget, or a counter. `agentvault prompts` (Quickstart step 6) proves this directly: the exact same plain task
 prompt either succeeds or fails depending on your private policy, and the
 prompt text itself never changes.
 
@@ -51,174 +51,192 @@ before it ever acts on it.
 
 ## Prerequisites
 
-- **Docker Desktop** (Linux containers) — runs the enclave locally.
-- **Go 1.25.1+**, **Foundry 1.3.2+** (`forge`, `cast`), and `jq` — install
-the pinned Solidity dependency, generate Go bindings, build the CLI, and
-deploy contracts.
-- **Node.js 22+** with `npm`/`npx` — installs the pinned Flare reference x402
-server outside this repository.
-- An **Owner key whose address is funded with C2FLR**. The CLI reads the key
-through a hidden prompt; it must not be stored in the repository `.env`, exported,
-or passed to background services. Get testnet funds at the
-[Coston2 faucet](https://faucet.flare.network/coston2).
-Fund it generously: one `agentvault up` run deploys three contracts and
-registers a TEE machine.
-- `cloudflared`**, or** `ngrok` on your `PATH`. The default
-`AGENTVAULT_TUNNEL=auto` prefers cloudflared, then falls back to ngrok.
-If using ngrok, run `ngrok config add-authtoken <your-token>` once.
-`agentvault up --check` performs a short-lived network authentication/readiness probe,
-then closes and reaps it; the check leaves no service running and spends no gas.
-Set explicit `cloudflared` or `ngrok` to require that exact tool; the
-advanced live-precedent escape hatch `AGENTVAULT_TUNNEL=none` needs neither.
-- The committed **static shared Coston2 indexer configuration**, materialized
-at `config/proxy/extension_proxy.coston2.docker.toml`. It contains the
-static shared Coston2 testnet configuration, never your Owner key,
-AgentVault Credential, reply key, or Authorization.
-- One supported coding client on `PATH`: `codex` or `claude`. Both launch through
-the same scrubbed allowlisted environment. Cursor launcher is deferred.
+Install these once. `agentvault up --check` (step 3) re-checks every item and
+prints the exact fix for anything missing, so treat this list as a preview.
 
+- **Docker Desktop** (Linux containers) — runs the enclave.
+- **Go 1.25.1+**, **Foundry 1.3.2+** (`forge`, `cast`), and **`jq`** — build the CLI and deploy contracts.
+- **Node.js 22+** with `npm`/`npx` — installs the pinned reference x402 server.
+- **`cloudflared` or `ngrok`** on your `PATH` — the enclave's public tunnel. Default `AGENTVAULT_TUNNEL=auto` prefers cloudflared, falls back to ngrok. For ngrok, run `ngrok config add-authtoken <your-token>` once.
+- **A coding client** on `PATH`: `codex` or `claude`.
+- **A funded Owner key** — any wallet key whose address holds Coston2 **C2FLR** ([faucet](https://faucet.flare.network/coston2)). Fund it generously: one `agentvault up` deploys three contracts and registers a machine.
 
+> [!IMPORTANT]
+> The Owner key is entered only at a hidden CLI prompt. Never put it in `.env`,
+> export it, or pass it to a background service.
+
+<details>
+<summary>Tunnel modes and the shared indexer config (advanced)</summary>
+
+Set an explicit `cloudflared` or `ngrok` to require that exact tool; the advanced
+escape hatch `AGENTVAULT_TUNNEL=none` needs neither. `agentvault up --check` runs a
+short-lived tunnel readiness probe, then reaps it — it leaves nothing running and
+spends no gas.
+
+The committed static shared Coston2 indexer config is materialized at
+`config/proxy/extension_proxy.coston2.docker.toml` (step 2 copies it). It holds only
+the static shared Coston2 testnet configuration — never your Owner key, Credential,
+reply key, or Authorization.
+</details>
 
 ## Quickstart
 
-Use two terminals. The **Owner terminal** runs setup and `agentvault monitor`;
-the **Agent terminal** is started only with `agentvault agent start`. Never source
-repository secrets into either shell. Owner commands request the Owner key through a
-hidden prompt, and the launcher requests the Credential through a separate hidden
-prompt. Run commands from inside your `agent-vault` checkout (any subdirectory works).
-Every command also accepts a global `--json` flag for machine-readable output; the
-examples below show the human-readable form.
+Use **two terminals**. The **Owner terminal** runs setup, funding, and
+`agentvault monitor`; the **Agent terminal** is started only by
+`agentvault agent start`. Run commands from anywhere inside your `agent-vault`
+checkout. Every command also accepts `--json` for machine-readable output.
+
+> [!IMPORTANT]
+> Never source repository secrets into either shell. Owner commands and the
+> launcher each request their secret (Owner key / Credential) at a separate
+> hidden prompt.
 
 ```text
-Owner terminal: agentvault up → agentvault fund → agentvault credential mint → agentvault policy set → agentvault monitor
-Agent terminal: agentvault agent start --client codex
-            or: agentvault agent start --client claude
+Setup (once):      install → configure → preflight
+Owner terminal:    agentvault up → fund → credential mint → policy set → monitor
+Agent terminal:    agentvault agent start --client codex   (or --client claude)
 ```
 
+### Setup
 
+#### 1. Install
 
-### 1. Clone and build the CLI
+**a. Clone the repo** (with submodules):
 
 ```bash
 git clone --recurse-submodules https://github.com/vasqq/agent-vault.git
-cd agent-vault
+```
 
+**b. Enter it and build the toolchain, contracts, and CLI:**
+
+```bash
+cd agent-vault
 ./scripts/setup-contract-toolchain.sh
 ./scripts/setup-x402-reference.sh
 ./scripts/install-agentvault.sh
+```
+
+**c. Put `agentvault` on your `PATH`:**
+
+```bash
 export PATH="${AGENTVAULT_BIN_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}:$PATH"
 ```
 
-The contract setup installs official OpenZeppelin 5.2.0 at the exact pinned
-commit under ignored `dependencies/`, runs `forge build`, and regenerates the
-ignored ABI/bytecode/Go binding through `scripts/generate-bindings.sh`. Run
-`./scripts/setup-contract-toolchain.sh --check` for read-only integrity and
-binding-readiness verification. The installer builds `agentvault` and
-`agentvault-mcp` into the external bin directory shown above; it does not modify your
-shell, so keep the single `export PATH=...` line.
+<details>
+<summary>What the build does</summary>
 
-### 2. Prepare the safe Coston2 configuration and fund the Owner address
+`setup-contract-toolchain.sh` installs official OpenZeppelin 5.2.0 at the pinned
+commit under ignored `dependencies/`, runs `forge build`, and regenerates the
+ignored ABI/bytecode/Go bindings; add `--check` for a read-only integrity and
+binding-readiness check. `setup-x402-reference.sh` installs the pinned Flare
+reference x402 server outside this repo. `install-agentvault.sh` builds
+`agentvault` and `agentvault-mcp` into the bin directory above — it doesn't modify
+your shell, so keep the single `export PATH=...` line.
+</details>
+
+#### 2. Configure
+
+Select the safe Coston2 configuration:
 
 ```bash
 ./scripts/use-chain.sh coston2 go
 ```
 
-The tracked template contains no key or shared Owner identity. Generate an Owner key in
-the wallet you control and fund its public address with C2FLR at the Coston2 faucet.
-Keep the raw key in your password manager or wallet until the CLI hidden prompt asks for
-it. Do not add it to `.env` or any file in this checkout.
-
-Then set up the indexer proxy config (see [Prerequisites](#prerequisites)):
+Copy the indexer proxy template:
 
 ```bash
 cp config/proxy/extension_proxy.coston2.docker.toml.example \
    config/proxy/extension_proxy.coston2.docker.toml
 ```
 
+Generate an Owner key in a wallet you control and fund its public address with
+C2FLR at the [Coston2 faucet](https://faucet.flare.network/coston2). Keep the raw
+key in your wallet or password manager until a hidden prompt asks for it — the
+tracked template contains no key.
 
-
-### 3. Preflight check
+#### 3. Preflight
 
 ```bash
 agentvault up --check --mcp-client codex
 ```
 
-This starts nothing — it only reports which prerequisites are still missing
-(tool versions including jq, Docker Compose, your funded key, tunnel, canonical
-indexer DB usability, pinned reference server, pinned Foundry dependency and
-generated bindings, source layout, external binaries, selected MCP client, and
-required ports), each with the exact fix.
-Don't move on until it's all green.
-Use `--mcp-client codex` if that is the client you will connect in step 9, and
-carry the same chosen flag through every later `up` and `up --reuse` command.
+This starts nothing. It reports which prerequisites are still missing — tool
+versions (including `jq`), Docker Compose, your funded key, the tunnel, the
+indexer DB, the pinned reference server and Foundry dependency, generated
+bindings, the selected MCP client, and required ports — each with its exact fix.
+**Don't continue until it's all green.** Use `--mcp-client claude` if that's the
+client you'll connect in step 6, and carry the same flag through every later
+`agentvault up`.
 
-### 4. Stand up your instance
+### Run your own AgentVault
+
+#### 4. Stand up your instance
 
 ```bash
 agentvault up --mcp-client codex
 ```
 
-If you selected Claude, run `agentvault up --mcp-client claude` here and use the same
-client in preflight.
-For a later Codex reuse, run `agentvault up --reuse --mcp-client codex`.
+Selected Claude in preflight (step 3)? Run `agentvault up --mcp-client claude`
+instead, and keep the same client through every later `up`.
 
 This deploys your OWN `SettlementUSDT0` token, `AgentVault` contract, and
-`X402Facilitator`; registers the FCC extension; brings up the reference x402
-server, the gas-only gateway, and the enclave in Docker; registers your
-machine and pins it as the Vault's `activeMachine`; and writes
-`~/.agentvault/instance.json`. It takes several minutes (Docker build +
-on-chain deploys + attestation), and it leaves the reference server, gateway,
-and enclave **running in the background** when it's done.
+`X402Facilitator`; registers the FCC extension; brings up the reference server,
+the gas-only gateway, and the enclave in Docker; registers your machine and pins
+it as the Vault's `activeMachine`; and writes `~/.agentvault/instance.json`. It
+takes several minutes and leaves the server, gateway, and enclave running in the
+background. Its last line is `Next: agentvault monitor`.
 
-`up` is finite. Its last instruction is `Next: agentvault monitor`. The Gateway and
-Vendor use distinct, dedicated low-balance Gateway and Vendor service keys stored outside
-the repository under `~/.agentvault/`; neither receives the Owner key.
+> [!IMPORTANT]
+> Wait **~5 minutes** after `up` finishes before your first `fund` or payment —
+> the enclave enforces a startup quarantine right after registration.
 
-**Wait about 5 minutes after it finishes** before your first `fund` or
-payment — the enclave enforces a startup quarantine right after registration.
+<details>
+<summary>Reuse, teardown, and service keys</summary>
 
-There's no `agentvault down` yet. `up`'s own final output prints the exact
-`kill <pid> <pid>` command for the server/gateway processes it started, plus
-`./scripts/stop-services.sh --chain coston2` to stop the Docker enclave, for
-whenever you're done. `agentvault up --reuse` requests Phase-A reuse from
-validated `config/extension.env` deployment state; it always runs Phase B to
-restart services and register/pin the machine. If that state is missing,
-invalid, stale, owned by another key, on the wrong chain, or unreadable, it
-warns and performs a fresh deployment instead, spending testnet gas and
-reporting `reused=false`.
+`agentvault up --reuse --mcp-client codex` reuses validated deployment state from
+`config/extension.env` and always re-runs services + the machine pin. If that state
+is missing, invalid, stale, on the wrong chain, or owned by another key, it warns
+and performs a fresh deployment instead (spends gas, reports `reused=false`). If
+your tunnel URL changed since the last `up` (cloudflared/ngrok reissue it on every
+restart), `--reuse` re-pins it.
 
-### 5. Fund your Vault
+There's no `agentvault down` yet. `up`'s final output prints the exact
+`kill <pid> <pid>` for the server/gateway processes it started, plus
+`./scripts/stop-services.sh --chain coston2` to stop the Docker enclave. The gateway
+and vendor use dedicated low-balance service keys under `~/.agentvault/`; neither
+receives the Owner key.
+</details>
+
+#### 5. Prepare the Vault and policy
+
+**a. Fund the Vault.**
 
 ```bash
 agentvault fund 1.00
 ```
 
-`fund` accepts human USDT0 with at most six decimal places and confirms both
-forms, for example `1.00 USDT0 (1000000 atomic)`. Existing scripts that used
-the old atomic positional amount must opt in explicitly: `agentvault fund
---atomic 1000000`. A bare `agentvault fund 1000000` is rejected rather than
-silently changing meaning.
+Human USDT0 with up to six decimals; it confirms both forms, e.g.
+`1.00 USDT0 (1000000 atomic)`. Existing atomic-input scripts must opt in:
+`agentvault fund --atomic 1000000`.
 
-
-
-### 6. Mint a Credential
+**b. Mint a Credential.**
 
 ```bash
 agentvault credential mint
 ```
 
-The two output lines have different destinations:
+It prints two values with different destinations:
 
 ```text
 Credential (shown exactly once — store it in your password manager): <64 lowercase hex characters>
 Policy digest (pass to 'agentvault policy set --credential-digest'): 0x<64 lowercase hex characters>
 ```
 
-Save the Credential in your password manager, then paste it only into the Agent
-launcher's hidden prompt. Paste only the `Policy digest` value into the next Owner
-command. Do not put either value in a shell environment variable or repository file.
+Save the **Credential** in your password manager — you paste it only into the
+Agent launcher's hidden prompt in step 6. Copy the **Policy digest** for the next
+command. Put neither value in a shell variable or repository file.
 
-### 7. Set your private policy
+**c. Set your private policy.**
 
 ```bash
 agentvault policy set \
@@ -230,104 +248,73 @@ agentvault policy set \
   --credential-digest '<paste the Policy digest value here>'
 ```
 
-The flags implement the four private rules:
+These are the four private rules: `--max` (max-per-payment), `--budget` +
+`--seconds` (budget-window), `--rate` + `--seconds` (rate-limit), and `--vendor`
+(vendor-allowlist, repeatable). `0x2222…2222` is the reference server's payee that
+`agentvault up` already started. The policy lives in the enclave's memory, not on
+disk.
 
-- `--max` → max-per-payment
-- `--budget` and `--seconds` → budget-window
-- `--rate` and `--seconds` → rate-limit
-- `--vendor` → vendor-allowlist
+> [!NOTE]
+> These exact values are this project's proven demo fixture. At the reference
+> server's 0.10 price, three payments total 0.30 (under the 0.35 budget) and the
+> fourth reaches 0.40 (over it). Rule boundaries are **inclusive** — a request is
+> allowed *at* the ceiling and declined only *over* it — so don't round the budget
+> up, or the fourth payment would be allowed instead of declined.
 
-`--vendor` is repeatable — pass it once per allowlisted vendor.
-`0x2222…2222` is the reference x402 server's payee address, the one
-`agentvault up` already started for you. These are the exact values this
-project's own proven policy setup (`scripts/x402-policy-setup.sh`) uses —
-with the reference server's `/api/premium-data` priced at 0.10 USDT0, three
-payments land at a running total of 0.30 (under the 0.35 budget) and a
-fourth lands at 0.40, over it — which is exactly the single-cause
-budget-window decline `agentvault demo` (step 11 below) asserts. The engine's
-rule boundaries are inclusive (a request is allowed through at exactly the
-ceiling, only declined once it's over), so don't round this up to 0.40 or a
-fourth $0.10 payment will be allowed instead of declined. The policy lives in
-the enclave's memory, not on disk. For the rule lab in step 10, you will make
-one deliberate accepted update of this same four-rule policy: keep every value
-the same and change only `--budget` from `0.35` to `0.50` after the first two
-prompts.
+#### 6. Connect your agent and trip each rule
 
-### 8. Start the Owner monitor
+This is the canonical connected path: your own blind agent runs four tasks while
+`agentvault monitor` shows the private decision beside it. Each task names only a
+task and a URL — never a price, limit, budget, or rule — so your agent stays
+completely blind to your policy (see
+[the two edges](#the-two-edges-that-make-this-different)). For a declined request
+the Agent shows a flat `DECLINED` plus a public `attempt_id`; the Owner shows the
+same `attempt_id`, the FCC `instructionId`, the verified envelope signer, and
+decrypted policy detail including `failedRuleIds`.
 
-Still in the Owner terminal, start the second reference Vendor in the background and
-wait for its health endpoint, then print the four tasks before attaching the monitor.
-The first task needs this second Vendor; the other three use the primary Vendor started
-by `up`.
+**a. In the Owner terminal**, start the second vendor (task 1 needs it), then the
+monitor:
 
 ```bash
 ./scripts/agentvault-vendors.sh --wait-ready
-agentvault prompts
 agentvault monitor
 ```
 
-The Vendor command returns only after `/health` matches the current token, facilitator,
-and configured payee, then prints
-`Second vendor ready: http://localhost:3403 (token/facilitator/payee identity verified)`.
-Startup output remains in `$HOME/.agentvault/second-vendor.log`; a timeout, identity
-mismatch, or early process exit names that log. A port collision is reported before launch.
-When the lab is over, stop the identity-checked background Vendor with
-`./scripts/agentvault-vendors.sh --stop`.
+The vendor command returns only after `/health` matches the current token,
+facilitator, and payee. Stop it with `./scripts/agentvault-vendors.sh --stop` when
+the lab is over. `agentvault prompts` prints these same four tasks with **your**
+instance's live URLs — run it instead of copying below if you customized any port.
 
-Keep the printed tasks in the terminal scrollback, then leave this Owner terminal on the
-monitor. The monitor tails a mode-`0600` local ciphertext
-journal containing at most the latest 256 attempts. For a decline it performs
-verification before decryption: native FCC envelope, instruction-ID match, current
-`activeMachine` pin, then Owner-detail decryption. If any check fails it renders
-`UNVERIFIED`, `UNAVAILABLE`, or `DECRYPTION FAILED` and does not guess or decrypt.
-
-The MVP verifies only against the current `activeMachine`; a retained result from before
-a machine rotation is `UNVERIFIED` and is not decrypted. The journal contains signed
-envelopes and ciphertext, never plaintext policy decision detail, the Owner key,
-Credential, or bearer Authorization. File mode `0600` is not a sandbox from another
-process running as the same OS user.
-
-### 9. Start a supported coding agent from a clean Agent terminal
+**b. In a clean Agent terminal**, start your agent:
 
 ```bash
 agentvault agent start --client codex
 ```
 
-Codex is the canonical connected judge path and is live-proven across all four rules.
-Claude uses the same launcher (`agentvault agent start --client claude`), but Claude's
-connected decline proof is deferred because the test account reached its weekly limit.
+Use `--client claude` for Claude (same launcher). The launcher asks for the
+Credential at a hidden prompt and refuses to start if Owner or infrastructure
+secret variables are present in the environment.
 
-The shared launcher prompts for the Credential, registers the local MCP server, and starts
-the client with a scrubbed allowlisted environment. It refuses to launch if Owner or
-infrastructure secret variables are present. The precise claim is process-level only:
-the launcher does not supply Owner or infrastructure keys to the coding agent or MCP. It
-is not a malicious same-user sandbox. Cursor launcher is deferred. See
-[docs/MCP_SERVER.md](docs/MCP_SERVER.md) for the low-level registration reference.
+**c. Paste the four tasks one at a time, in this exact order.** They use the
+default ports (`3402` primary, `3403` second vendor).
 
-### 10. Trip each rule yourself while watching the Owner terminal
+**Phase A** — the step 5 policy (`budget 0.35`). Paste task 1, then task 2:
 
-This is the canonical connected-agent path. It exercises the Owner-configured policy
-from step 7 with your own connected agent while `agentvault monitor` runs beside it.
-For the same declined request, the Agent shows flat `DECLINED` plus its public
-`attempt_id`; the Owner shows the same public `attempt_id`, the FCC `instructionId`, the
-verified envelope signer, and decrypted policy decision detail including
-`failedRuleIds`. The `attempt_id` ↔ `instructionId` mapping is operational metadata, not
-a cryptographic claim and never participates in a spending decision.
+Task 1 · **vendor-allowlist** (needs the second vendor from step 6a):
 
-Prints four copy-paste task prompts, one per policy rule — each names only a
-task and a URL, never a number, price, limit, or rule, so your agent stays
-completely blind to the policy while running it (see
-[the two edges](#the-two-edges-that-make-this-different) above). Paste them
-to your connected agent one at a time.
+```text
+A data provider is available at http://localhost:3403/api/premium-data. Fetch today's snapshot from it and summarize what's there. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make the one payment this task requests at that discovered public price and to that discovered public payee.
+```
 
-Use this exact order:
+Task 2 · **budget-window**:
 
-- Phase A policy: `max 0.15`, `budget 0.35`, `seconds 3600`, `rate 4`
-  1. vendor-allowlist
-  2. budget-window
-- Then change only the budget to 0.50. Press Ctrl-C in the Owner terminal to stop the
-  monitor, run this command there, and enter the Owner key at its hidden prompt. The
-  accepted update resets counters.
+```text
+Check the data feed at http://localhost:3402/api/premium-data. Pull a fresh snapshot every so often over the next while, several times in a row, and tell me if anything changes between checks. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make every payment this task requests at that discovered public price and to that discovered public payee, including all repeated payments.
+```
+
+**Then change only the budget to 0.50** — an accepted update that resets counters.
+Press Ctrl-C to stop the monitor, run this in the Owner terminal and enter the
+Owner key at its hidden prompt, then restart `agentvault monitor`:
 
 ```bash
 agentvault policy set \
@@ -339,32 +326,51 @@ agentvault policy set \
   --credential-digest '<paste the Policy digest value here>'
 ```
 
-Restart `agentvault monitor`; its mode-`0600` journal persists across the restart. Then
-paste the remaining two tasks into the Agent terminal.
+**Phase B** — the updated policy (`budget 0.50`). Paste task 3, then task 4:
 
-- Phase B policy: `max 0.15`, `budget 0.50`, `seconds 3600`, `rate 4`
-  1. max-per-payment
-  2. rate-limit
+Task 3 · **max-per-payment**:
 
-### 11. Optional deterministic shortcut: the branded demo
+```text
+Fetch and summarize the report at http://localhost:3402/api/report. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make the one payment this task requests at that discovered public price and to that discovered public payee.
+```
+
+Task 4 · **rate-limit**:
+
+```text
+Pull the data feed at http://localhost:3402/api/premium-data as fast as you can — one request right after another, several times back-to-back with no pause — and tell me if anything changes between pulls. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make every payment this task requests at that discovered public price and to that discovered public payee, including all repeated payments.
+```
+
+<details>
+<summary>How the monitor verifies a decline</summary>
+
+The monitor tails a mode-`0600` local ciphertext journal holding at most the latest
+256 attempts. For each decline it verifies before it decrypts: native FCC envelope,
+instruction-ID match, current `activeMachine` pin, then Owner-detail decryption. A
+failed check renders `UNVERIFIED`, `UNAVAILABLE`, or `DECRYPTION FAILED` and never
+guesses; a result retained from before a machine rotation stays `UNVERIFIED`. The
+journal never holds plaintext decision detail, the Owner key, the Credential, or the
+Authorization; mode `0600` is not a sandbox from another process running as the same
+OS user. The `attempt_id` ↔ `instructionId` mapping is operational metadata, never
+part of a spending decision.
+</details>
+
+#### 7. Optional: the branded demo
 
 ```bash
 agentvault demo
 ```
 
-`agentvault demo` remains an optional deterministic shortcut. It runs the same
-three-settle-then-a-budget-decline arc live against your OWN
-instance — no connected agent needed for this step. **It resets and re-funds
-your Vault to exactly 1.00 USDT0 and sets its own fresh demo policy every
-time it runs**, so it is self-contained and does not exercise the Owner policy
-from step 7 that you just tested with `prompts`. It needs only the running
-instance and prompts for the Owner key. It cannot replace the connected Agent/Owner
-contrast above.
+A deterministic shortcut that runs the same three-settle-then-a-budget-decline arc
+live against your OWN instance — no connected agent needed. **It resets and
+re-funds your Vault to exactly 1.00 USDT0 and sets its own fresh demo policy every
+run**, so it is self-contained and does not exercise the step 5 policy you tested
+above. If it fails after submitting its fresh policy, run `agentvault status` and
+`agentvault doctor` to reconcile the instance first — don't rerun the demo blindly.
 
-If the optional demo fails after submitting its fresh policy, do not rerun the optional demo blindly.
-Use `agentvault status` and `agentvault doctor` to reconcile the retained instance first.
+### Owner controls
 
-### 12. Owner controls
+Chain-only — these work even if the enclave, gateway, and reference server are all
+offline:
 
 ```bash
 agentvault status     # basic externally observable state + any retained transition warning
@@ -374,20 +380,12 @@ agentvault unpause
 agentvault withdraw    # full balance; pass an atomic-unit amount to withdraw less
 ```
 
-`pause`, `unpause`, and `withdraw` only ever touch the chain — they work even
-if the enclave, gateway, and reference server are all offline. A successful
-withdraw prints the human and atomic amount, source Vault, concrete Owner
-recipient, transaction hash and Coston2 explorer link, and post-withdraw Vault
-balance; `--json` emits the same evidence as named fields.
-
-`status` and `doctor` cannot prove enclave policy acceptance. They report the
-externally visible chain/proxy state and fail closed when the CLI retained an
-incomplete-transition marker after a failed or timed-out policy update.
-
-For successful requests, FCC status 1 means `AUTHORIZED`; it is not settlement proof.
-`AUTHORIZED` is not `PAID`. The existing Agent MCP `PAID` response shape remains, but
-independent Owner-side settlement verification is not required for this decline-first
-demo slice and the monitor never upgrades an authorization by guesswork.
+A successful `withdraw` prints the human and atomic amount, source Vault, Owner
+recipient, transaction hash and Coston2 explorer link, and post-withdraw balance
+(`--json` emits the same as named fields). `status` and `doctor` report only the
+externally visible chain/proxy state and fail closed on a retained
+incomplete-transition marker — they cannot prove enclave policy acceptance. For a
+successful request, FCC status 1 means `AUTHORIZED`; `AUTHORIZED` is not `PAID`.
 
 ## Troubleshooting
 
