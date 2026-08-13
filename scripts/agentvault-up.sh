@@ -121,6 +121,9 @@ log "Logs:        $WORK_DIR/{deploy,server,gateway,tunnel}.log"
 # freshly-exported env vars are what actually gets used, on a fresh clone
 # (neither file exists — no-op) or a dirty dev machine (both exist) alike.
 STASHED_FILES=()
+SERVER_PID=""
+GATEWAY_PID=""
+SERVICES_STARTED=false
 stash() {
   local f="$1"
   if [[ -f "$f" ]]; then
@@ -135,7 +138,24 @@ unstash_all() {
   done
   STASHED_FILES=()
 }
-trap unstash_all EXIT INT TERM
+on_exit() {
+  local status=$?
+  unstash_all
+  if (( status != 0 )) && [[ "${SERVICES_STARTED:-false}" == "true" ]]; then
+    local pids=()
+    [[ -n "${SERVER_PID:-}" ]] && pids+=("$SERVER_PID")
+    [[ -n "${GATEWAY_PID:-}" ]] && pids+=("$GATEWAY_PID")
+
+    printf '\n[agentvault-up] Recovery after failed startup:\n' >&2
+    ((${#pids[@]} == 0)) || printf '  kill %s\n' "${pids[*]}" >&2
+    printf '  ./scripts/stop-services.sh --chain coston2\n' >&2
+    printf '  agentvault up\n' >&2
+    printf '  # Or retry just TEE registration: ./scripts/post-build.sh\n' >&2
+  fi
+  return "$status"
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM
 
 lc() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
 
@@ -477,6 +497,7 @@ USDT0="$USDT0" FACILITATOR="$FACILITATOR" VENDOR="$VENDOR" X402_PORT="$SERVER_PO
   AGENTVAULT_VENDOR_KEY="$VENDOR_KEY" CHAIN_URL="$RPC" \
   "$PROJECT_DIR/scripts/x402-server.sh" >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
+SERVICES_STARTED=true
 disown
 
 SERVER_HEALTHY=false

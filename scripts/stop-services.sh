@@ -74,6 +74,9 @@ else
     export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 
     log "Stopping Docker Compose services (chain: $CHAIN)..."
+    # Teardown never starts ext-proxy; this inert value only satisfies
+    # Compose interpolation for the existing service definition during down.
+    export PROXY_PRIVATE_KEY="${PROXY_PRIVATE_KEY:-0x0000000000000000000000000000000000000000000000000000000000000000}"
     docker compose "${COMPOSE_FILES[@]}" down
     log "Done."
 fi
