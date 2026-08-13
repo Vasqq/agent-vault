@@ -1,7 +1,7 @@
 [profile.default]
 src = "contracts"
 out = "out"
-libs = ["lib"]
+libs = ["lib", "dependencies"]
 test = "test"
 # TODO: Once flare-smart-contracts-v2 is published as a package, add it as a dependency
 # and restore the remapping:
@@ -10,3 +10,13 @@ via-ir = true
 # Read-only access to the shared cross-language digest vector emitted by
 # go/pkg/authz TestEmitVector and consumed by the Foundry parity test.
 fs_permissions = [{ access = "read", path = "./test/vectors" }]
+
+[dependencies]
+"@openzeppelin-contracts" = { version = "5.2.0", git = "https://github.com/OpenZeppelin/openzeppelin-contracts.git", rev = "acd4ff74de833399287ed6b31b4debf6b2b35527" }
+
+[soldeer]
+remappings_generate = false
+remappings_regenerate = false
+remappings_version = false
+remappings_location = "txt"
+recursive_deps = false
