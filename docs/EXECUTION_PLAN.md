@@ -1843,3 +1843,159 @@ lookup) still reaches `SetPolicy` and returns the correct new epoch.
   tests above are the verification, per the task's explicit no-live-rollover
   constraint. No redeploy, frozen-spine edit, README edit, commit, or push
   occurred.
+
+## README onboarding command reduction (2026-08-14)
+
+**Objective and decision gate.** Liam approved a conservative onboarding-only
+change against ONB-01/02/04/06/07/08/14–17, Journey §7.1–7.6, and the North
+Star §14 trust model. Mechanical build, binding, PATH, MCP-registration, and
+config-copy work may be composed. The Owner must still paste and faucet-fund
+their own deploy key, save the one-time Credential, set the private policy,
+connect their own Agent, and paste each policy-task prompt. The full connected
+four-rule lab is canonical; `agentvault demo` is optional. No CLI subcommand was
+added.
+
+The Owner-key workflow now follows the Flare-style private env convention Liam
+selected: `scripts/use-chain.sh coston2 go` creates a gitignored mode-`0600`
+root `.env` with one empty `DEPLOYMENT_PRIVATE_KEY=` field. Owner commands read
+only that file, reject missing, non-regular, symlinked, incorrectly permissioned,
+empty, and malformed files, and ignore an ambient exported key. The launcher and
+long-running service scripts do not receive the Owner key. The README explicitly
+limits this to process-environment hygiene; it makes no filesystem-confidentiality
+claim against another process running as the same OS user. ONB-01 and ONB-17,
+Journey 7.1/7.3, and `docs/MCP_SERVER.md` carry the same contract.
+
+### Typed-command count
+
+Counts are **pasted terminal submissions** in the prior in-progress README and
+the revised README. A multiline command or an `&&` chain copied as one block is
+one submission. The four natural-language Agent tasks remain four explicit
+copy/paste actions and are not counted as shell commands.
+
+| Journey stage | Before | After | Result |
+|---|---:|---:|---|
+| 1. Clone and install | 11 | 1 | Clone, enter repo, three existing setup helpers, two builds, bin-dir creation, and PATH setup become one pasted sourceable setup block. |
+| 2. Configure Coston2 | 3 | 1 | `use-chain.sh` now creates mode-`0600` `.env` and the missing proxy TOML. Pasting the key and faucet funding stay explicit. |
+| 3. Preflight | 1 | 1 | Preserved as the meaningful no-service/no-gas readiness gate. |
+| 4. Stand up instance | 1 | 1 | Preserved; Codex and Claude client selection stays visible. |
+| 5. Fund Vault | 1 | 1 | Preserved as an explicit Owner money action in human units. |
+| 6. Mint Credential | 2 | 1 | Removed the shell export; the launcher retains its dedicated hidden Credential prompt. |
+| 7. Set private policy | 1 | 1 | Preserved, with each flag mapped to its rule. |
+| 8. Start Owner view | 1 | 1 | Second-Vendor readiness and monitor are one pasted `&&` block. |
+| 9. Start Agent | 3 | 1 | The existing launcher composes MCP configuration, timeout/env hygiene, and client startup. |
+| 10. Four-rule lab | 2 | 1 | The four exact prompts are inline; only the required Phase-B budget update is a shell command. |
+| Optional branded demo | 1 mandatory | 1 optional | Capability retained without forcing a second, policy-replacing demo after the connected lab. |
+| Owner controls reference | 5 | 5 | Pause, unpause, status, doctor, and withdraw remain individually visible. |
+
+The primary mandatory onboarding path fell from 27 pasted shell submissions
+(including the formerly mandatory demo, excluding the five reference controls)
+to 10, a reduction of 17 submissions (63%). Including the optional demo and all
+five Owner-control references, displayed commands fell from 32 to 16.
+
+### Consolidated versus explicit
+
+- Consolidated: contract setup, x402 setup, both CLI builds, external bin-dir
+  creation, current-shell PATH update, proxy-TOML creation, `.env` permission
+  hardening, MCP registration/timeout plumbing, and second-Vendor readiness plus
+  monitor startup.
+- Kept explicit: entering the Owner key in the private `.env`, faucet funding,
+  the Vault deposit, saving the one-time Credential, passing its digest into the
+  four-rule policy, starting the Agent, all four exact authorized task prompts,
+  the one counter-resetting budget update, and the chain-only Owner controls.
+- Capability retained: both Codex and Claude launchers, deployment reuse,
+  advanced tunnel modes, the same two-phase four-rule lab, Owner verification
+  against the same public `attempt_id`, optional deterministic demo, and all
+  Owner controls.
+
+### Test-first and smoke evidence
+
+The new contract was red before implementation:
+
+```text
+$ cd go/tools && go test ./cmd/agentvault -run 'Test(SetupScript|UseChain|LoadOwnerPrivateKey|OwnerKeyLoader|ServiceScripts|README|Coston2Template|DemoHelp|Up_Allows)' -count=1
+cmd/agentvault/monitor_test.go:287:12: undefined: loadOwnerPrivateKey
+cmd/agentvault/ownerkey_test.go:29:14: undefined: loadOwnerPrivateKey
+cmd/agentvault/ownerkey_test.go:45:15: undefined: loadOwnerPrivateKey
+cmd/agentvault/ownerkey_test.go:74:14: undefined: loadOwnerPrivateKey
+cmd/agentvault/ownerkey_test.go:89:12: undefined: loadOwnerPrivateKey
+FAIL sign-extension/tools/cmd/agentvault [build failed]
+```
+
+The required README and prompt anchors are green:
+
+```text
+$ cd go/tools && go test ./cmd/agentvault -run 'TestREADME|TestPROMPTS' -count=1 -v
+--- PASS: TestREADMEContainsEveryDefaultRuleLabPrompt
+--- PASS: TestREADME_RuleLabShowsApprovedTwoPhaseSequence
+--- PASS: TestREADME_RuleLabIncludesRunnablePhaseBPolicyCommand
+--- PASS: TestPROMPTSMarkdown_MirrorsPaymentAuthorizedAgentTasks
+--- PASS: TestREADME_NoOwnerKeyExportOrSourceInstruction
+--- PASS: TestREADME_ConnectedTwoTerminalJudgeStory
+PASS
+ok sign-extension/tools/cmd/agentvault 0.339s
+```
+
+The focused setup, config, and key-security suite passed all cases in Bash and
+Zsh, including helper failure propagation, idempotent PATH, proxy preservation,
+mode-`0600`, non-symlink enforcement, and ambient-key rejection:
+
+```text
+$ cd go/tools && go test ./cmd/agentvault -run 'Test(SetupScript|UseChain|LoadOwnerPrivateKey|ServiceScripts)' -count=1 -v
+--- PASS: TestLoadOwnerPrivateKey_RejectsUnsafeFiles
+--- PASS: TestLoadOwnerPrivateKey_IgnoresAmbientDeploymentKey
+--- PASS: TestServiceScriptsScrubOwnerKeyAfterLoadingEnv
+--- PASS: TestSetupScript_SourcedFromBashComposesHelpersAndExportsPath
+--- PASS: TestSetupScript_SourcedFromZshComposesHelpersAndExportsPath
+--- PASS: TestSetupScript_StopsAtFailingHelper
+--- PASS: TestSetupScript_RerunDoesNotDuplicatePathEntry
+--- PASS: TestUseChain_Coston2CreatesOwnerOnlyEnvAndProxyConfig
+--- PASS: TestUseChain_Coston2PreservesExistingProxyConfig
+PASS
+ok sign-extension/tools/cmd/agentvault 0.855s
+```
+
+Actual installer smoke, using a fresh external bin directory:
+
+```text
+Installed agentvault and agentvault-mcp in /var/folders/.../tmp.qCM61UN7hz
+export PATH="/var/folders/.../tmp.qCM61UN7hz:$PATH"
+-rwxr-xr-x ... agentvault
+-rwxr-xr-x ... agentvault-mcp
+```
+
+Actual `use-chain.sh` smoke in a clean fixture, without reading or modifying the
+Owner's working-tree `.env`:
+
+```text
+[use-chain] copied .env.coston2.example → .env
+[use-chain] created config/proxy/extension_proxy.coston2.docker.toml
+[use-chain] mode=deployed
+[use-chain] CHAIN_URL=https://coston2-api.flare.network/ext/C/rpc
+[use-chain] SIMULATED_TEE=true
+[use-chain] LANGUAGE=go
+.env mode=600
+proxy config=created
+DEPLOYMENT_PRIVATE_KEY=
+```
+
+Full regression and packaging evidence:
+
+```text
+$ cd go/tools && go test ./... -count=1
+ok sign-extension/tools/cmd/agentvault 37.336s
+ok sign-extension/tools/cmd/agentvault-gateway 0.821s
+ok sign-extension/tools/cmd/agentvault-mcp 0.638s
+... all remaining tested packages PASS; exit_code=0
+
+$ bash scripts/test-checkpoint1-packaging.sh
+PASS: checkpoint-1 cloneable-package fixtures
+
+$ bash -n scripts/setup.sh scripts/use-chain.sh scripts/start-services.sh scripts/stop-services.sh scripts/build-image.sh
+$ zsh -n scripts/setup.sh
+$ git diff --check
+$ git diff --stat -- contracts/ go/pkg/x402/ go/internal/extension/
+# no output from all four commands
+```
+
+This work is ONB-only. `contracts/`, `go/pkg/x402/`, and
+`go/internal/extension/` have an empty diff. No push was performed.
