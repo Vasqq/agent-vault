@@ -5,6 +5,13 @@
 # The authority layer between AI agents and your money.
 
 > **Demo video:** [Watch the live walkthrough](https://youtu.be/BUQQIvgCKFQ)
+
+AI agents are beginning to buy the data, software, and services they need to do useful work. That creates a hard choice: give an agent a private key and hope it never gets tricked or goes off the rails, or approve every purchase yourself and lose the benefit of automation.
+
+AgentVault gives teams a middle ground. An agent can make the small, approved purchases it needs, while the Owner keeps control of the money, sets firm limits privately, and can stop spending or pull funds back at any time.
+
+## How it works
+
 The Owner deposits USDT0 into their own `AgentVault` contract and sets a private policy with four rules:
 
 - maximum payment: the largest amount any single request may spend
@@ -15,8 +22,6 @@ The Owner deposits USDT0 into their own `AgentVault` contract and sets a private
 When the Agent needs to pay, it uses a revocable Credential instead of a private key and sends an encrypted request through the Owner-run Gateway. A registered Flare Confidential Compute machine checks the request against the policy. If it passes, the machine signs a standard x402 payment authorization. The Vault then pays as an EIP-1271 contract signer after independently verifying the registered machine and payment terms on-chain.
 
 The `agentvault` CLI ties this together. It deploys the contracts and starts the enclave, Gateway, and reference x402 integration as your own instance.
-
-Built for developers and small teams who want their agents to pay for data, APIs, and tools without taking on the risk of handing an AI a private key.
 
 ## Why it matters
 
