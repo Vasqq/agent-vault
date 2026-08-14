@@ -88,15 +88,12 @@ func TestREADME_OnboardingClaimsMatchCommands(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"AGENTVAULT_TUNNEL=auto", "cloudflared", "ngrok", "AGENTVAULT_TUNNEL=none",
-		"sets its own fresh demo policy",
+		"ngrok",
 		"cannot be detected externally", "agentvault policy set",
 		"prompts", "Owner-configured policy",
-		"validated `config/extension.env`", "fresh deployment", "testnet gas", "`reused=false`", "always runs Phase B",
 		"Go 1.25.1+", "`forge`", "`cast`", "mode `0600`",
 		"DEPLOYMENT_PRIVATE_KEY=", "Do not export or source `.env`",
-		"ngrok config add-authtoken", "short-lived network authentication/readiness probe",
-		"leaves no service running", "spends no gas",
+		"ngrok config add-authtoken",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("README missing corrected onboarding claim %q", want)
@@ -105,12 +102,14 @@ func TestREADME_OnboardingClaimsMatchCommands(t *testing.T) {
 
 	policy := strings.Index(text, "agentvault policy set \\")
 	prompts := strings.Index(text, "### 10. Trip all four rules")
-	demo := strings.Index(text, "agentvault demo\n")
-	if policy < 0 || prompts < 0 || demo < 0 {
-		t.Fatalf("README is missing a policy/prompts/demo command needed for ordering regression: policy=%d prompts=%d demo=%d", policy, prompts, demo)
+	if policy < 0 || prompts < 0 {
+		t.Fatalf("README is missing the policy or rule-lab section needed for ordering regression: policy=%d prompts=%d", policy, prompts)
 	}
-	if !(policy < prompts && prompts < demo) {
-		t.Errorf("README order = policy@%d prompts@%d demo@%d, want Owner policy set -> prompts -> self-contained demo", policy, prompts, demo)
+	if policy >= prompts {
+		t.Errorf("README order = policy@%d prompts@%d, want Owner policy set before the rule lab", policy, prompts)
+	}
+	if strings.Contains(text, "agentvault demo") {
+		t.Error("README still mentions the removed agentvault demo path")
 	}
 }
 
@@ -121,7 +120,7 @@ func TestREADME_RuleLabShowsApprovedTwoPhaseSequence(t *testing.T) {
 	}
 	text := string(data)
 	start := strings.Index(text, "### 10. Trip all four rules")
-	end := strings.Index(text, "### Optional: run the branded demo")
+	end := strings.Index(text, "### Owner controls")
 	if start < 0 || end < 0 || end <= start {
 		t.Fatalf("README missing rule-lab section boundaries: start=%d end=%d", start, end)
 	}
@@ -279,7 +278,7 @@ func TestREADME_RuleLabIncludesRunnablePhaseBPolicyCommand(t *testing.T) {
 	}
 	text := string(data)
 	start := strings.Index(text, "### 10. Trip all four rules")
-	end := strings.Index(text, "### Optional: run the branded demo")
+	end := strings.Index(text, "### Owner controls")
 	if start < 0 || end < 0 || end <= start {
 		t.Fatalf("README missing rule-lab section boundaries: start=%d end=%d", start, end)
 	}
@@ -370,17 +369,17 @@ func TestPROMPTSMarkdown_IncludesRunnablePhaseBPolicyCommand(t *testing.T) {
 	}
 }
 
-func TestREADME_UpCommandsPreserveSelectedMCPClient(t *testing.T) {
+func TestREADME_UpCommandsCoverSupportedMCPClients(t *testing.T) {
 	data, err := os.ReadFile("../../../../README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(data)
 	for _, want := range []string{
+		"agentvault up --check --mcp-client claude",
+		"agentvault up --check --mcp-client codex",
 		"agentvault up --mcp-client claude",
 		"agentvault up --mcp-client codex",
-		"agentvault up --reuse --mcp-client codex",
-		"static shared Coston2 testnet configuration",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("README missing MCP/config consistency text %q", want)
@@ -471,14 +470,16 @@ func TestCoston2Template_ProvidesEmptyOwnerKeyField(t *testing.T) {
 	}
 }
 
-func TestREADME_CodexAndClaudeLaunchersRequiredCursorDeferred(t *testing.T) {
+func TestREADME_CodexAndClaudeLaunchersRequired(t *testing.T) {
 	text := readRepoDocument(t, "../../../../README.md")
 	requireDocumentText(t, text,
 		"agentvault agent start --client codex",
 		"agentvault agent start --client claude",
-		"Cursor launcher is deferred",
 		"scrubbed allowlisted environment",
 	)
+	if strings.Contains(text, "agentvault agent start --client cursor") {
+		t.Error("README advertises an unsupported Cursor launcher")
+	}
 }
 
 func TestREADME_NoOwnerKeyExportOrSourceInstruction(t *testing.T) {
@@ -497,38 +498,43 @@ func TestREADME_NoOwnerKeyExportOrSourceInstruction(t *testing.T) {
 		"DEPLOYMENT_PRIVATE_KEY=",
 		"mode `0600`",
 		"Do not export or source `.env`",
-		"never passed to your agent or long-running services",
-		"same OS user can still read that file",
-		"dedicated low-balance Gateway and Vendor service keys",
+		"separate low-balance keys for the Gateway and Vendor",
 	)
 }
 
-func TestREADME_ConnectedMonitorIsCanonicalDemoOptional(t *testing.T) {
+func TestREADME_ConnectedMonitorIsCanonical(t *testing.T) {
 	text := readRepoDocument(t, "../../../../README.md")
 	requireDocumentText(t, text,
-		"canonical connected-agent path",
+		"Keep both terminals open side by side",
+		"watches verified Owner-only payment outcomes",
 		"same public `attempt_id`",
 		"verification before decryption",
 		"latest 256 attempts",
 		"current `activeMachine`",
 		"`UNVERIFIED`",
-		"`agentvault demo` remains an optional deterministic shortcut",
 		"`AUTHORIZED` is not `PAID`",
 	)
+	if strings.Contains(text, "agentvault demo") {
+		t.Error("README still mentions the removed agentvault demo path")
+	}
 }
 
 func TestREADME_ConnectedTwoTerminalJudgeStory(t *testing.T) {
 	text := readRepoDocument(t, "../../../../README.md")
 	requireDocumentText(t, text,
-		"Credential (shown exactly once — store it in your password manager): <64 lowercase hex characters>",
-		"Policy digest (pass to 'agentvault policy set --credential-digest'): 0x<64 lowercase hex characters>",
-		"`--max` → max-per-payment",
-		"`--budget` and `--seconds` → budget-window",
-		"`--rate` and `--seconds` → rate-limit",
-		"`--vendor` → vendor-allowlist",
+		"`Credential`: 64 lowercase hex characters with no `0x` prefix",
+		"`Policy digest`: `0x` followed by 64 lowercase hex characters",
+		"Paste it into the Agent launcher's hidden prompt in step 9",
+		"Paste it into `--credential-digest` in step 7 and again in the Phase B policy update",
+		"maximum payment (`--max 0.15`): up to 0.15 USD per payment",
+		"rolling budget window (`--budget 0.35`, `--seconds 3600`): up to 0.35 USD during any one-hour window",
+		"Vendor allowlist (`--vendor`): payments only to the listed address",
+		"rate limit (`--rate 4`, `--seconds 3600`): up to four approved payments during that same one-hour window",
+		"a fourth would bring the rolling total to 0.40, so the policy declines it",
 		"agentvault agent start --client codex",
+		"agentvault agent start --client claude",
 		"Press Ctrl-C in the Owner terminal",
-		"Restart `agentvault monitor`; its mode-`0600` journal persists across the restart",
+		"You can restart `agentvault monitor` to review the final results; its mode-`0600` journal persists across the restart",
 		"./scripts/agentvault-vendors.sh --wait-ready",
 		"Second vendor ready: http://localhost:3403 (token/facilitator/payee identity verified)",
 		"./scripts/agentvault-vendors.sh --stop",
@@ -536,7 +542,9 @@ func TestREADME_ConnectedTwoTerminalJudgeStory(t *testing.T) {
 	for _, forbidden := range []string{
 		"PASTE_POLICY_DIGEST_HERE",
 		"agentvault agent start --client claude\n# or\nagentvault agent start --client codex",
+		"Use `agentvault agent start --client claude` for Claude",
 		"Leave that running in its own terminal",
+		"./scripts/agentvault-vendors.sh --wait-ready && agentvault monitor",
 		"./scripts/agentvault-vendors.sh >\"$HOME/.agentvault/second-vendor.log\" 2>&1 &",
 		"returns only after `/health` responds",
 		`kill "$(cat "$HOME/.agentvault/second-vendor.pid")"`,

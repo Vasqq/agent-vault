@@ -831,6 +831,51 @@ func TestUpCheck_RealCLIWithEmptyPATHNamesToolsAndStartsNothing(t *testing.T) {
 	}
 }
 
+// TestUp_BannerAlwaysPrintedOnRuntime is the spec's "up trap" test
+// (2026-08-14 owner-monitor legibility design §4/§5): now that the global
+// PersistentPreRunE banner is gone, 'agentvault up' must print the full
+// disclosure itself, unconditionally and first — even when preflight fails
+// immediately (as it does here, on an empty PATH) — or the disclosure
+// silently disappears from 'up' entirely. Mirrors
+// TestUpCheck_RealCLIWithEmptyPATHNamesToolsAndStartsNothing's real-CLI
+// subprocess pattern so this exercises the actual runUpCmd wiring, not a
+// stand-in.
+func TestUp_BannerAlwaysPrintedOnRuntime(t *testing.T) {
+	if os.Getenv("AGENTVAULT_TEST_HELPER") == "up-banner-empty-path" {
+		root := newRootCmd()
+		root.SetArgs([]string{"up", "--check"})
+		_ = root.Execute()
+		return
+	}
+
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stub := "#!/bin/sh\nexit 97\n"
+	if err := os.WriteFile(filepath.Join(repo, upScriptRelPath), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeOwnerEnv(t, repo, strings.Repeat("1", 64), 0o600)
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestUp_BannerAlwaysPrintedOnRuntime$")
+	cmd.Dir = repo
+	cmd.Env = []string{
+		"AGENTVAULT_TEST_HELPER=up-banner-empty-path",
+		"AGENTVAULT_TUNNEL=none",
+		"HOME=" + t.TempDir(),
+		"PATH=" + t.TempDir(),
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("agentvault up --check with an empty PATH: exit 0, want non-zero\n%s", out)
+	}
+	text := string(out)
+	if !strings.Contains(text, simulatedBanner) {
+		t.Fatalf("agentvault up did not print the SIMULATED disclosure banner:\n%s", text)
+	}
+}
+
 func TestCheckTunnelMode(t *testing.T) {
 	cases := []struct {
 		name, mode         string

@@ -382,7 +382,10 @@ func TestRunMCPConfigCmd_EndToEnd(t *testing.T) {
 	if !strings.Contains(got.Config, "AGENTVAULT_VAULT="+inst.Vault) {
 		t.Errorf("config missing the Vault address from the loaded Instance:\n%s", got.Config)
 	}
-	if got := strings.Count(errBuf.String(), simulatedBanner); got != 1 {
-		t.Errorf("normal command banner count on stderr = %d, want exactly 1; stderr=%q", got, errBuf.String())
+	// ONB-12 (amended 2026-08-14): the disclosure no longer repeats on every
+	// command's runtime output — only 'agentvault up', --help, and the
+	// README lead with it.
+	if got := strings.Count(errBuf.String(), simulatedBanner); got != 0 {
+		t.Errorf("normal command banner count on stderr = %d, want exactly 0 (relocated to up/--help/README); stderr=%q", got, errBuf.String())
 	}
 }

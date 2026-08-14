@@ -94,15 +94,42 @@ func TestCommandTree_HasMonitor(t *testing.T) {
 	}
 }
 
-func TestMonitor_HeaderIsSimulatedAndExplicitlyUnknown(t *testing.T) {
+// lineContaining returns the first line of text that contains needle, or ""
+// — used to assert a label and its value are associated without pinning the
+// exact column-padding whitespace between them.
+func lineContaining(text, needle string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, needle) {
+			return line
+		}
+	}
+	return ""
+}
+
+// TestMonitor_HeaderOmitsSimulatedButKeepsMonitorContext is the spec's
+// rewritten header test (2026-08-14 legibility design §5): the SIMULATED
+// disclosure is relocated off the monitor's per-command runtime output (to
+// 'agentvault up', --help, and README), but the header keeps every honest
+// monitor-behavior label — policy acceptance is explicitly UNKNOWN, and the
+// live chain values (balance, epoch) are still present.
+func TestMonitor_HeaderOmitsSimulatedButKeepsMonitorContext(t *testing.T) {
 	var out bytes.Buffer
 	chain := fakeMonitorChain{machine: common.HexToAddress("0x1234"), paused: false, epoch: 5, balance: big.NewInt(4200000)}
 	renderMonitorHeader(context.Background(), &out, chain)
 	text := out.String()
-	for _, want := range []string{"SIMULATED", "Coston2", "policy acceptance: UNKNOWN", "latest 256 local attempts", "4200000", "policy epoch: 5"} {
+	if strings.Contains(text, "SIMULATED") {
+		t.Errorf("monitor header must not print the SIMULATED disclosure (relocated to up/--help/README):\n%s", text)
+	}
+	for _, want := range []string{"policy acceptance: UNKNOWN", "latest 256 local attempts"} {
 		if !strings.Contains(text, want) {
-			t.Errorf("header missing %q:\n%s", want, text)
+			t.Errorf("header missing verbatim %q:\n%s", want, text)
 		}
+	}
+	if line := lineContaining(text, "vault balance"); !strings.Contains(line, "4200000") {
+		t.Errorf("header vault balance line missing raw amount: %q\nfull:\n%s", line, text)
+	}
+	if line := lineContaining(text, "policy epoch"); !strings.Contains(line, "5") {
+		t.Errorf("header policy epoch line missing value: %q\nfull:\n%s", line, text)
 	}
 }
 
@@ -118,10 +145,94 @@ func TestMonitor_DeclineShowsSameAttemptAndVerifiedDetail(t *testing.T) {
 	}
 	renderMonitorRecord(context.Background(), &out, ownerjournal.Entry{AttemptID: monitorAttemptID, Record: &record}, fakeMonitorChain{machine: machine}, monitorKey(t), decrypt)
 	text := out.String()
-	for _, want := range []string{monitorAttemptID, id.Hex(), "DECLINED", "VERIFIED", machine.Hex(), "failedRuleIds=[max_per_payment]", "usd=1.25"} {
+	for _, want := range []string{monitorAttemptID, id.Hex(), "DECLINED", "VERIFIED", machine.Hex(), "rule fired: max_per_payment", "usd=1.25"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output missing %q:\n%s", want, text)
 		}
+	}
+}
+
+// TestMonitor_DeclinedGoldenBlock locks the exact rendered shape of a
+// DECLINED block (2026-08-14 legibility design §5's "golden-block
+// assertion... so the format cannot silently drift again"): status glyph
+// line, full attempt_id/instruction_id on their own lines, the verified
+// envelope line, and the decrypted policy decision detail — with color off
+// (the default for a non-TTY io.Writer in tests).
+func TestMonitor_DeclinedGoldenBlock(t *testing.T) {
+	id := common.HexToHash("0x1234")
+	record, machine := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", id, id, 0, []byte("ciphertext"))
+	decrypt := func(_ *ecdsa.PrivateKey, _ []byte) ([]byte, error) {
+		return []byte(`{"timestamp":1786528800,"payTo":"0x000000000000000000000000000000000000bEEF","usd":"1.25","failedRuleIds":["max_per_payment"]}`), nil
+	}
+	var out bytes.Buffer
+	renderMonitorRecord(context.Background(), &out, ownerjournal.Entry{AttemptID: monitorAttemptID, Record: &record}, fakeMonitorChain{machine: machine}, monitorKey(t), decrypt)
+
+	want := "● DECLINED  attempt " + truncateMonitorID(monitorAttemptID) + "\n" +
+		"    attempt_id:     " + monitorAttemptID + "\n" +
+		"    instruction_id: " + id.Hex() + "\n" +
+		"    envelope: VERIFIED signer=" + machine.Hex() + " current_machine=" + machine.Hex() + "\n" +
+		"    observed_at: 2026-08-12T10:00:01Z\n" +
+		"    rule fired: max_per_payment\n" +
+		"    amount: usd=1.25 payTo=0x000000000000000000000000000000000000bEEF\n" +
+		"    timestamp: 1786528800\n" +
+		monitorDivider + "\n"
+
+	if out.String() != want {
+		t.Fatalf("golden DECLINED render mismatch:\n--- got ---\n%s\n--- want ---\n%s", out.String(), want)
+	}
+}
+
+// TestMonitor_FullIDsAlwaysPresentEvenTruncatedForDisplay proves the glance
+// line's truncated attempt_id is additive eye-sugar layered on top of the
+// full ID, never a replacement — the Owner must always be able to correlate
+// the full attempt_id/instruction_id to the Agent's own view (journey 7.5).
+func TestMonitor_FullIDsAlwaysPresentEvenTruncatedForDisplay(t *testing.T) {
+	id := common.HexToHash("0xabcd")
+	record, machine := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", id, id, 0, []byte("data"))
+	var out bytes.Buffer
+	renderMonitorRecord(context.Background(), &out, ownerjournal.Entry{AttemptID: monitorAttemptID, Record: &record}, fakeMonitorChain{machine: machine}, monitorKey(t), func(*ecdsa.PrivateKey, []byte) ([]byte, error) {
+		return []byte(`{"timestamp":1,"payTo":"0xbeef","usd":"1","failedRuleIds":["rule"]}`), nil
+	})
+	text := out.String()
+	if !strings.Contains(text, monitorAttemptID) {
+		t.Errorf("full attempt_id missing from output:\n%s", text)
+	}
+	if !strings.Contains(text, id.Hex()) {
+		t.Errorf("full instruction_id missing from output:\n%s", text)
+	}
+	truncated := truncateMonitorID(monitorAttemptID)
+	if truncated == monitorAttemptID {
+		t.Fatalf("test fixture attempt_id %q is not long enough to exercise truncation", monitorAttemptID)
+	}
+	if !strings.Contains(text, truncated) {
+		t.Errorf("truncated glance-line form %q missing from output:\n%s", truncated, text)
+	}
+}
+
+// TestMonitor_DividerBetweenRecords is the spec's new divider assertion: a
+// thin divider separates consecutive per-attempt blocks, and it sits
+// between them (not merely present twice anywhere in the stream).
+func TestMonitor_DividerBetweenRecords(t *testing.T) {
+	id1, id2 := common.HexToHash("0x1111"), common.HexToHash("0x2222")
+	record1, machine := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", id1, id1, 0, []byte("one"))
+	record2, _ := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", id2, id2, 0, []byte("two"))
+	record2.AttemptID = "ffeeddccbbaa99887766554433221100"
+	decrypt := func(*ecdsa.PrivateKey, []byte) ([]byte, error) {
+		return []byte(`{"timestamp":1,"payTo":"0xbeef","usd":"1","failedRuleIds":["rule"]}`), nil
+	}
+	var out bytes.Buffer
+	renderMonitorRecord(context.Background(), &out, ownerjournal.Entry{AttemptID: record1.AttemptID, Record: &record1}, fakeMonitorChain{machine: machine}, monitorKey(t), decrypt)
+	renderMonitorRecord(context.Background(), &out, ownerjournal.Entry{AttemptID: record2.AttemptID, Record: &record2}, fakeMonitorChain{machine: machine}, monitorKey(t), decrypt)
+
+	text := out.String()
+	if got := strings.Count(text, monitorDivider); got != 2 {
+		t.Fatalf("divider count = %d, want 2 (one per record):\n%s", got, text)
+	}
+	idx1 := strings.Index(text, record1.AttemptID)
+	idxDivider := strings.Index(text, monitorDivider)
+	idx2 := strings.Index(text, record2.AttemptID)
+	if idx1 < 0 || idxDivider < 0 || idx2 < 0 || !(idx1 < idxDivider && idxDivider < idx2) {
+		t.Fatalf("divider not positioned between the two records:\n%s", text)
 	}
 }
 
@@ -250,6 +361,42 @@ func TestMonitor_AuthorizedDoesNotClaimPaid(t *testing.T) {
 	})
 	if !strings.Contains(out.String(), "AUTHORIZED") || strings.Contains(out.String(), "PAID") {
 		t.Fatalf("output = %s", out.String())
+	}
+}
+
+// TestMonitor_AuthorizedIsAmberNotGreen is the spec's honesty-critical color
+// assertion: an AUTHORIZED result is explicitly not settlement, so it must
+// never render green (which would read as "paid") — amber only, and only
+// when color is actually on (monitorColor forced true here; the package
+// default is off for a non-TTY io.Writer, which every other test relies on
+// for deterministic substring assertions).
+func TestMonitor_AuthorizedIsAmberNotGreen(t *testing.T) {
+	old := monitorColor
+	monitorColor = true
+	t.Cleanup(func() { monitorColor = old })
+
+	id := common.HexToHash("0x1234")
+	record, machine := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", id, id, 1, []byte("reply ciphertext"))
+	var out bytes.Buffer
+	renderMonitorRecord(context.Background(), &out, ownerjournal.Entry{AttemptID: monitorAttemptID, Record: &record}, fakeMonitorChain{machine: machine}, monitorKey(t), func(*ecdsa.PrivateKey, []byte) ([]byte, error) {
+		t.Fatal("authorized result must not be Owner-detail decrypted")
+		return nil, nil
+	})
+	text := out.String()
+	// The status token itself (glance-line glyph + label) must never be
+	// green — only amber. VERIFIED (the envelope-verification sub-claim,
+	// unrelated to settlement) may legitimately appear in muted green
+	// within the same block per design §3, so this checks the glance line
+	// specifically rather than the whole block.
+	glanceLine := lineContaining(text, "AUTHORIZED")
+	if strings.Contains(glanceLine, ansiGreen) {
+		t.Fatalf("AUTHORIZED status token must never render green (reads as paid):\n%q", glanceLine)
+	}
+	if !strings.Contains(glanceLine, ansiAmber) {
+		t.Fatalf("AUTHORIZED status token must render amber when color is on:\n%q", glanceLine)
+	}
+	if strings.Contains(text, "PAID") {
+		t.Fatalf("output claims PAID: %s", text)
 	}
 }
 

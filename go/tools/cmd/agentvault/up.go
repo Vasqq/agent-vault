@@ -1131,6 +1131,14 @@ func (r upCommandResult) String() string {
 }
 
 func runUpCmd(cmd *cobra.Command, args []string) error {
+	// ONB-12 (amended 2026-08-14): now that the global PersistentPreRunE
+	// banner is gone (see main.go), 'up' is one of the disclosure's three
+	// remaining surfaces (with --help and the README) and must print the
+	// FULL simulatedBanner itself, first, unconditionally — before
+	// preflight, before --check, before any failure path — or the
+	// disclosure silently disappears from 'agentvault up' entirely.
+	fmt.Fprintln(cmd.ErrOrStderr(), simulatedBanner)
+
 	check, _ := cmd.Flags().GetBool("check")
 	reuse, _ := cmd.Flags().GetBool("reuse")
 	mcpClient, _ := cmd.Flags().GetString("mcp-client")

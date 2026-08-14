@@ -80,6 +80,7 @@ func runMonitorCmd(cmd *cobra.Command, _ []string) error {
 	source := func() ([]ownerjournal.Entry, error) {
 		return ownerjournal.ReadEntries(journalDir)
 	}
+	monitorColor = monitorColorEnabled(cmd.OutOrStdout())
 	fmt.Fprintf(cmd.OutOrStdout(), "vault: %s\n", inst.Vault)
 	return runMonitor(cmd.Context(), cmd.OutOrStdout(), source, chain, monitorKey, decryptOwnerDetail, 250*time.Millisecond)
 }
@@ -145,49 +146,50 @@ func monitorEntryFingerprint(entry ownerjournal.Entry) string {
 }
 
 func renderMonitorHeader(ctx context.Context, out io.Writer, chain monitorChainReader) {
-	fmt.Fprintln(out, "AgentVault Owner monitor — SIMULATED / Coston2 testnet")
-	fmt.Fprintln(out, "policy acceptance: UNKNOWN — not retained by the demo monitor")
-	fmt.Fprintln(out, "retention: latest 256 local attempts")
+	fmt.Fprintln(out, "┌─ AgentVault Owner monitor ─────────────────────────────────────────")
 	if balance, err := chain.VaultBalance(ctx); err != nil || balance == nil {
-		fmt.Fprintln(out, "vault balance: UNAVAILABLE")
+		writeMonitorHeaderField(out, "vault balance", "UNAVAILABLE")
 	} else {
-		fmt.Fprintf(out, "vault balance: %s atomic USDT0\n", balance.String())
-	}
-	if paused, err := chain.Paused(ctx); err != nil {
-		fmt.Fprintln(out, "pause state: UNAVAILABLE")
-	} else {
-		fmt.Fprintf(out, "pause state: %t\n", paused)
+		writeMonitorHeaderField(out, "vault balance", balance.String()+" atomic USDT0")
 	}
 	if epoch, err := chain.PolicyEpoch(ctx); err != nil {
-		fmt.Fprintln(out, "policy epoch: UNAVAILABLE")
+		writeMonitorHeaderField(out, "policy epoch", "UNAVAILABLE")
 	} else {
-		fmt.Fprintf(out, "policy epoch: %d\n", epoch)
+		writeMonitorHeaderField(out, "policy epoch", fmt.Sprintf("%d", epoch))
+	}
+	if paused, err := chain.Paused(ctx); err != nil {
+		writeMonitorHeaderField(out, "pause", "UNAVAILABLE")
+	} else {
+		writeMonitorHeaderField(out, "pause", fmt.Sprintf("%t", paused))
 	}
 	if machine, err := chain.ActiveMachine(ctx); err != nil || machine == (common.Address{}) {
-		fmt.Fprintln(out, "active machine: UNAVAILABLE")
+		writeMonitorHeaderField(out, "active machine", "UNAVAILABLE")
 	} else {
-		fmt.Fprintf(out, "active machine: %s (current pin; historical rotation verification deferred)\n", machine.Hex())
+		writeMonitorHeaderField(out, "active machine", machine.Hex()+" (current pin; historical rotation verification deferred)")
 	}
+	fmt.Fprintln(out, "│ retention: latest 256 local attempts")
+	fmt.Fprintln(out, "│ policy acceptance: UNKNOWN — not retained by the demo monitor")
+	fmt.Fprintln(out, "└──────────────────────────────────────────────────────────────────")
 }
 
 func renderMonitorRecord(ctx context.Context, out io.Writer, entry ownerjournal.Entry, chain monitorChainReader, monitorKey *ecdsa.PrivateKey, decrypt monitorDecrypt) {
 	if entry.Err != nil || entry.Record == nil {
-		fmt.Fprintf(out, "attempt_id=%s UNAVAILABLE — record/result unavailable\n", entry.AttemptID)
+		writeMonitorBlock(out, "UNAVAILABLE", entry.AttemptID, "", "record/result unavailable")
 		return
 	}
 	record := *entry.Record
 	if record.State != ownerjournal.StateTerminal || record.ActionResponse == nil {
-		fmt.Fprintf(out, "attempt_id=%s UNAVAILABLE — terminal result unavailable (state=%s)\n", entry.AttemptID, record.State)
+		writeMonitorBlock(out, "UNAVAILABLE", entry.AttemptID, "", fmt.Sprintf("terminal result unavailable (state=%s)", record.State))
 		return
 	}
 	if len(record.InstructionID) != 66 || !strings.HasPrefix(record.InstructionID, "0x") {
-		fmt.Fprintf(out, "attempt_id=%s UNVERIFIED — invalid FCC instruction ID; policy detail not decrypted\n", entry.AttemptID)
+		writeMonitorBlock(out, "UNVERIFIED", entry.AttemptID, record.InstructionID, "invalid FCC instruction ID; policy detail not decrypted")
 		return
 	}
 	instructionID := common.HexToHash(record.InstructionID)
 	machine, err := chain.ActiveMachine(ctx)
 	if err != nil || machine == (common.Address{}) {
-		fmt.Fprintf(out, "attempt_id=%s status=%s instruction_id=%s UNVERIFIED — current active machine unavailable; policy detail not decrypted\n", entry.AttemptID, record.TerminalStatus, record.InstructionID)
+		writeMonitorBlock(out, "UNVERIFIED", entry.AttemptID, record.InstructionID, "current active machine unavailable; policy detail not decrypted")
 		return
 	}
 	signer, err := fccutils.VerifyActionResponse(record.ActionResponse, fccutils.VerifyActionResponseOptions{
@@ -196,20 +198,23 @@ func renderMonitorRecord(ctx context.Context, out io.Writer, entry ownerjournal.
 		ActiveMachine: machine,
 	})
 	if err != nil {
-		fmt.Fprintf(out, "attempt_id=%s status=%s instruction_id=%s UNVERIFIED — %v; policy detail not decrypted\n", entry.AttemptID, record.TerminalStatus, record.InstructionID, err)
+		writeMonitorBlock(out, "UNVERIFIED", entry.AttemptID, record.InstructionID, fmt.Sprintf("%v; policy detail not decrypted", err))
 		return
 	}
 	if record.TerminalStatus == ownerjournal.StatusAuthorized {
-		fmt.Fprintf(out, "attempt_id=%s status=AUTHORIZED instruction_id=%s VERIFIED signer=%s current_machine=%s settlement=UNVERIFIED — authorization is not proof of payment\n", entry.AttemptID, record.InstructionID, signer.Hex(), machine.Hex())
+		writeMonitorBlock(out, "AUTHORIZED", entry.AttemptID, record.InstructionID,
+			fmt.Sprintf("envelope: %s signer=%s current_machine=%s", monitorColorize(ansiGreen, "VERIFIED"), signer.Hex(), machine.Hex()),
+			"settlement=UNVERIFIED — authorization is not proof of payment",
+		)
 		return
 	}
 	if record.TerminalStatus != ownerjournal.StatusDeclined {
-		fmt.Fprintf(out, "attempt_id=%s UNAVAILABLE — terminal status unavailable\n", entry.AttemptID)
+		writeMonitorBlock(out, "UNAVAILABLE", entry.AttemptID, record.InstructionID, "terminal status unavailable")
 		return
 	}
 	plain, err := decrypt(monitorKey, record.ActionResponse.Result.Data)
 	if err != nil {
-		fmt.Fprintf(out, "attempt_id=%s status=DECLINED instruction_id=%s DECRYPTION FAILED — verified envelope; policy detail not shown\n", entry.AttemptID, record.InstructionID)
+		writeMonitorBlock(out, "DECLINED", entry.AttemptID, record.InstructionID, "DECRYPTION FAILED — verified envelope; policy detail not shown")
 		return
 	}
 	detail, err := parseOwnerDecisionDetail(plain)
@@ -217,11 +222,16 @@ func renderMonitorRecord(ctx context.Context, out io.Writer, entry ownerjournal.
 		plain[i] = 0
 	}
 	if err != nil {
-		fmt.Fprintf(out, "attempt_id=%s status=DECLINED instruction_id=%s DECRYPTION FAILED — verified envelope; policy detail not shown\n", entry.AttemptID, record.InstructionID)
+		writeMonitorBlock(out, "DECLINED", entry.AttemptID, record.InstructionID, "DECRYPTION FAILED — verified envelope; policy detail not shown")
 		return
 	}
-	fmt.Fprintf(out, "attempt_id=%s status=DECLINED instruction_id=%s VERIFIED signer=%s current_machine=%s observed_at=%s policy decision detail: timestamp=%d payee=%s usd=%s failedRuleIds=[%s]\n",
-		entry.AttemptID, record.InstructionID, signer.Hex(), machine.Hex(), record.UpdatedAt.UTC().Format(time.RFC3339), detail.Timestamp, detail.PayTo, detail.USD, strings.Join(detail.FailedRuleIDs, ","))
+	writeMonitorBlock(out, "DECLINED", entry.AttemptID, record.InstructionID,
+		fmt.Sprintf("envelope: %s signer=%s current_machine=%s", monitorColorize(ansiGreen, "VERIFIED"), signer.Hex(), machine.Hex()),
+		fmt.Sprintf("observed_at: %s", record.UpdatedAt.UTC().Format(time.RFC3339)),
+		fmt.Sprintf("rule fired: %s", strings.Join(detail.FailedRuleIDs, ",")),
+		fmt.Sprintf("amount: usd=%s payTo=%s", detail.USD, detail.PayTo),
+		fmt.Sprintf("timestamp: %d", detail.Timestamp),
+	)
 }
 
 func parseOwnerDecisionDetail(plain []byte) (ownerDecisionDetail, error) {

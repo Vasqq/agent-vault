@@ -52,25 +52,13 @@ func newRootCmd() *cobra.Command {
 		// and exits; cobra's default usage-dump-on-every-error would just
 		// add noise on top of an intentional, already-clear message.
 		SilenceUsage: true,
-		// PersistentPreRunE, not a bare fmt.Fprintln in main: this must run
-		// before every normal subcommand (ONB-12 "every command... shall
-		// lead with the disclosure"), including ones added by later tasks,
-		// and it must go to stderr so --json's stdout stays pure, parseable
-		// JSON (mirrors agentvault-mcp's simulatedDisclosure-on-startup —
-		// go/tools/cmd/agentvault-mcp/main.go). Cobra's built-in help command
-		// is the sole exception because the inherited help template below
-		// already writes the disclosure to stdout.
-		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			if cmd.Name() == "help" && !cmd.IsAvailableCommand() {
-				return nil
-			}
-			fmt.Fprintln(cmd.ErrOrStderr(), simulatedBanner)
-			return nil
-		},
 	}
-	// Cobra does not run PersistentPreRunE for --help. A single inherited
-	// help template is therefore the central disclosure mechanism for root,
-	// top-level, and nested command help surfaces.
+	// ONB-12 (amended 2026-08-14): the disclosure no longer repeats on every
+	// command's runtime output (that per-command stderr banner is gone —
+	// see docs/superpowers/specs/2026-08-14-owner-monitor-legibility-design.md
+	// §4). It now leads only 'agentvault up' (up.go's runUpCmd prints it
+	// explicitly), every command's --help via this inherited template, and
+	// the README getting-started doc.
 	root.SetHelpTemplate(simulatedBanner + "\n\n" + root.HelpTemplate())
 	root.PersistentFlags().BoolVar(&jsonOutput, "json", false, "emit machine-readable JSON instead of human-readable text")
 

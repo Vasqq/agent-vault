@@ -122,6 +122,12 @@ func TestPrompts_OnePerRuleBlind(t *testing.T) {
 	if byRule[policy.RuleBudgetWindow].Prompt == byRule[policy.RuleRateLimit].Prompt {
 		t.Error("budget-window and rate-limit prompts are identical, want distinct task wording")
 	}
+	if got := strings.ToLower(byRule[policy.RuleBudgetWindow].Prompt); !strings.Contains(got, "four fetch attempts") || !strings.Contains(got, "complete all four attempts") {
+		t.Errorf("budget-window prompt does not require all four attempts: %q", byRule[policy.RuleBudgetWindow].Prompt)
+	}
+	if got := strings.ToLower(byRule[policy.RuleRateLimit].Prompt); !strings.Contains(got, "five fetch attempts") || !strings.Contains(got, "complete all five attempts") {
+		t.Errorf("rate-limit prompt does not require all five attempts: %q", byRule[policy.RuleRateLimit].Prompt)
+	}
 }
 
 func TestPrompts_ExplicitlyAuthorizeDiscoveredPublicPayments(t *testing.T) {
@@ -287,8 +293,11 @@ func TestRunPromptsCmd_JSONIncludesStructuredApprovedProcedure(t *testing.T) {
 			}
 		}
 	}
-	if got := strings.Count(errBuf.String(), simulatedBanner); got != 1 {
-		t.Fatalf("normal command banner count on stderr = %d, want exactly 1; stderr=%q", got, errBuf.String())
+	// ONB-12 (amended 2026-08-14): the disclosure no longer repeats on every
+	// command's runtime output — only 'agentvault up', --help, and the
+	// README lead with it.
+	if got := strings.Count(errBuf.String(), simulatedBanner); got != 0 {
+		t.Fatalf("normal command banner count on stderr = %d, want exactly 0 (relocated to up/--help/README); stderr=%q", got, errBuf.String())
 	}
 }
 
