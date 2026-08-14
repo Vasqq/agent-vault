@@ -349,9 +349,9 @@ func runDemoCmd(cmd *cobra.Command, args []string) error {
 		failWith(err.Error(), "run 'agentvault demo' from inside your agent-vault repo checkout")
 		return nil
 	}
-	ownerKey, err := promptOwnerPrivateKey(cmd)
+	ownerKey, err := loadOwnerPrivateKey(repoRoot)
 	if err != nil {
-		failWith(fmt.Sprintf("read Owner key: %v", err), "re-run in the Owner terminal and enter the key at the hidden prompt")
+		failWith(fmt.Sprintf("read Owner key: %v", err), "put DEPLOYMENT_PRIVATE_KEY in the private root .env and run 'chmod 600 .env'; do not export or source it")
 		return nil
 	}
 	dr.ownerKey = ownerKey

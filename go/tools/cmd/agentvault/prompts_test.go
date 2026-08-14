@@ -178,6 +178,15 @@ func TestPrompts_NoTwoPromptsIdentical(t *testing.T) {
 	}
 }
 
+func TestREADMEContainsEveryDefaultRuleLabPrompt(t *testing.T) {
+	readme := readRepoDocument(t, "../../../../README.md")
+	for _, recipe := range buildPromptRecipes(promptsTestInstance()) {
+		if !strings.Contains(readme, recipe.Prompt) {
+			t.Errorf("README missing exact %s prompt:\n%s", recipe.Rule, recipe.Prompt)
+		}
+	}
+}
+
 type promptsJSONPolicy struct {
 	Max     string `json:"max"`
 	Budget  string `json:"budget"`

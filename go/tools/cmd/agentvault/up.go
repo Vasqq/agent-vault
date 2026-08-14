@@ -131,7 +131,7 @@ var requiredUpLayout = []string{
 type prereqChecker interface {
 	// DockerRunning reports whether a Docker daemon is reachable.
 	DockerRunning(ctx context.Context) bool
-	// KeyFunded reports whether the Owner key received through hidden input
+	// KeyFunded reports whether the Owner key loaded from the private root .env
 	// has an address with a positive C2FLR balance. address is returned even
 	// on funded=false when it could be derived.
 	KeyFunded(ctx context.Context) (funded bool, address string, err error)
@@ -321,8 +321,8 @@ func checkKeyFunded(funded bool, address string, err error) preflightCheck {
 		if errors.Is(err, errMalformedDeploymentKey) || strings.Contains(err.Error(), "parse DEPLOYMENT_PRIVATE_KEY") {
 			return preflightCheck{
 				Name: name, OK: false,
-				Problem: "Owner private key entered at the hidden prompt is malformed",
-				Fix:     "re-run 'agentvault up --check' and enter a valid 64-hex-character Owner private key at the hidden prompt",
+				Problem: "Owner private key in the private root .env is malformed",
+				Fix:     "put a valid 64-hex-character DEPLOYMENT_PRIVATE_KEY in .env, run 'chmod 600 .env', then re-run 'agentvault up --check'",
 			}
 		}
 		return preflightCheck{
@@ -335,8 +335,8 @@ func checkKeyFunded(funded bool, address string, err error) preflightCheck {
 		if address == "" {
 			return preflightCheck{
 				Name: name, OK: false,
-				Problem: "Owner private key was not received from the hidden prompt",
-				Fix:     "re-run 'agentvault up --check', enter the Owner private key at the hidden prompt, and fund its address at https://faucet.flare.network/coston2",
+				Problem: "Owner private key is missing from the private root .env",
+				Fix:     "set DEPLOYMENT_PRIVATE_KEY in .env, run 'chmod 600 .env', fund its address at https://faucet.flare.network/coston2, then re-run 'agentvault up --check'",
 			}
 		}
 		return preflightCheck{
@@ -1148,13 +1148,13 @@ func runUpCmd(cmd *cobra.Command, args []string) error {
 	repoRoot, _ := findRepoRoot(cwd) // "" is fine — surfaces via the indexer-creds check and (if !check) newScriptUpRunner below.
 	if repoRoot != "" {
 		if err := rejectRepoPrivateKeys(repoRoot); err != nil {
-			failWith(err.Error(), "remove private keys from repository env files; the Owner key is entered only at the hidden prompt")
+			failWith(err.Error(), "keep only DEPLOYMENT_PRIVATE_KEY in the private root .env; use dedicated service keys elsewhere")
 			return nil
 		}
 	}
-	ownerKey, err := promptOwnerPrivateKey(cmd)
+	ownerKey, err := loadOwnerPrivateKey(repoRoot)
 	if err != nil {
-		failWith(fmt.Sprintf("read Owner key: %v", err), "re-run in the Owner terminal and enter the key at the hidden prompt")
+		failWith(fmt.Sprintf("read Owner key: %v", err), "put DEPLOYMENT_PRIVATE_KEY in the private root .env and run 'chmod 600 .env'; do not export or source it")
 		return nil
 	}
 

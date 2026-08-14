@@ -694,13 +694,13 @@ func TestCheckKeyFunded(t *testing.T) {
 		if c.OK {
 			t.Fatal("OK = true, want false")
 		}
-		if !strings.Contains(c.Problem, "Owner private key") || !strings.Contains(c.Problem, "hidden prompt") {
-			t.Errorf("Problem = %q, want it to name the hidden Owner-key prompt", c.Problem)
+		if !strings.Contains(c.Problem, "Owner private key") || !strings.Contains(c.Problem, ".env") {
+			t.Errorf("Problem = %q, want it to name the private .env Owner-key field", c.Problem)
 		}
 		if !strings.Contains(c.Fix, "faucet.flare.network") {
 			t.Errorf("Fix = %q, want the Coston2 faucet URL", c.Fix)
 		}
-		for _, stale := range []string{"DEPLOYMENT_PRIVATE_KEY", "source .env", "export"} {
+		for _, stale := range []string{"source .env", "export"} {
 			if strings.Contains(c.Problem+" "+c.Fix, stale) {
 				t.Errorf("Owner-key guidance still contains stale %q instruction: problem=%q fix=%q", stale, c.Problem, c.Fix)
 			}
@@ -736,10 +736,10 @@ func TestCheckKeyFunded(t *testing.T) {
 		if c.OK {
 			t.Fatal("OK = true, want false")
 		}
-		if !strings.Contains(c.Fix, "64") || !strings.Contains(c.Fix, "hidden prompt") {
+		if !strings.Contains(c.Fix, "64") || !strings.Contains(c.Fix, "DEPLOYMENT_PRIVATE_KEY") || !strings.Contains(c.Fix, ".env") {
 			t.Errorf("Fix = %q, want a concrete 64-hex-character key remediation", c.Fix)
 		}
-		if strings.Contains(c.Problem+" "+c.Fix, "DEPLOYMENT_PRIVATE_KEY") || strings.Contains(c.Fix, "source .env") || strings.Contains(c.Fix, "export") {
+		if strings.Contains(c.Fix, "source .env") || strings.Contains(c.Fix, "export") {
 			t.Errorf("malformed Owner-key guidance exposes stale environment setup: problem=%q fix=%q", c.Problem, c.Fix)
 		}
 		if strings.Contains(c.Fix, "CHAIN_URL") {
@@ -785,7 +785,6 @@ func TestRunPreflight_RequiredExecutablesOneAtATime(t *testing.T) {
 
 func TestUpCheck_RealCLIWithEmptyPATHNamesToolsAndStartsNothing(t *testing.T) {
 	if os.Getenv("AGENTVAULT_TEST_HELPER") == "up-check-empty-path" {
-		ownerHiddenReader = func(int) ([]byte, error) { return []byte(strings.Repeat("1", 64)), nil }
 		root := newRootCmd()
 		root.SetArgs([]string{"up", "--check"})
 		_ = root.Execute()
@@ -801,6 +800,7 @@ func TestUpCheck_RealCLIWithEmptyPATHNamesToolsAndStartsNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, upScriptRelPath), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeOwnerEnv(t, repo, strings.Repeat("1", 64), 0o600)
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestUpCheck_RealCLIWithEmptyPATHNamesToolsAndStartsNothing$")
 	cmd.Dir = repo

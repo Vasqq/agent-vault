@@ -36,13 +36,16 @@ if [[ -f "$PROJECT_DIR/$SAFE_ENV_REL" ]]; then
   require_text "$SAFE_ENV_REL" '^LANGUAGE=go$' "safe template does not select Go"
   require_text "$SAFE_ENV_REL" '^MODE=1$' "safe template does not select SIMULATED runtime mode"
   require_text "$SAFE_ENV_REL" '^SIMULATED_TEE=true$' "safe template does not select simulated attestation"
-  forbidden_text "$SAFE_ENV_REL" '^(DEPLOYMENT_PRIVATE_KEY|INITIAL_OWNER|OWNER_ADDRESS|GOVERNANCE_SIGNERS|AGENTVAULT_CREDENTIAL|AGENTVAULT_REPLY_KEY|REPLY_KEY|AUTHORIZATION)=' "safe template contains an Owner/agent secret or shared Owner identity"
+  require_text "$SAFE_ENV_REL" '^DEPLOYMENT_PRIVATE_KEY=$' "safe template does not provide exactly one empty Owner-key field"
+  forbidden_text "$SAFE_ENV_REL" '^DEPLOYMENT_PRIVATE_KEY=.+$' "safe template contains a non-empty Owner key"
+  forbidden_text "$SAFE_ENV_REL" '^(INITIAL_OWNER|OWNER_ADDRESS|GOVERNANCE_SIGNERS|AGENTVAULT_CREDENTIAL|AGENTVAULT_REPLY_KEY|REPLY_KEY|AUTHORIZATION)=.+' "safe template contains an agent secret or shared Owner identity"
 
   FIXTURE="$(mktemp -d)"
   trap 'rm -rf "$FIXTURE"' EXIT
-  mkdir -p "$FIXTURE/scripts"
+  mkdir -p "$FIXTURE/scripts" "$FIXTURE/config/proxy"
   cp "$PROJECT_DIR/scripts/use-chain.sh" "$FIXTURE/scripts/use-chain.sh"
   cp "$PROJECT_DIR/$SAFE_ENV_REL" "$FIXTURE/$SAFE_ENV_REL"
+  cp "$PROJECT_DIR/config/proxy/extension_proxy.coston2.docker.toml.example" "$FIXTURE/config/proxy/extension_proxy.coston2.docker.toml.example"
   chmod +x "$FIXTURE/scripts/use-chain.sh"
   if ! (cd "$FIXTURE" && ./scripts/use-chain.sh coston2 go >/dev/null); then
     fail "use-chain.sh cannot materialize .env from the safe tracked template"
@@ -75,7 +78,7 @@ PROXY_TEMPLATE="config/proxy/extension_proxy.coston2.docker.toml.example"
 require_text "$PROXY_TEMPLATE" 'static shared Coston2 testnet' "proxy template is not clearly labelled static shared testnet configuration"
 forbidden_text "$PROXY_TEMPLATE" '<indexer-db-(host|name|user|password)>' "proxy template still contains indexer placeholders"
 require_text "$PROXY_TEMPLATE" '^initial_signing_policy_offset = 0$' "proxy template does not carry the proven working offset"
-require_text "README.md" 'cp config/proxy/extension_proxy\.coston2\.docker\.toml\.example[[:space:]\\]*' "README does not materialize the canonical proxy template"
+require_text "scripts/use-chain.sh" 'extension_proxy\.coston2\.docker\.toml\.example' "use-chain does not materialize the canonical proxy template"
 require_text "README.md" 'agentvault up --mcp-client claude' "README drops the selected MCP client between preflight and up"
 require_text "README.md" 'agentvault up --reuse --mcp-client codex' "README does not preserve an alternate MCP client on reuse"
 require_text "README.md" 'static shared Coston2 testnet configuration' "README does not use the approved shared-indexer wording"
@@ -145,7 +148,7 @@ if [[ -f "$PROJECT_DIR/$MANIFEST" ]]; then
     go/tools/cmd/agentvault/ go/tools/cmd/agentvault-gateway/ \
     go/tools/cmd/agentvault-mcp/ go/tools/pkg/agentpay/ \
     scripts/agentvault-up.sh scripts/agentvault-vendors.sh \
-    scripts/setup-x402-reference.sh scripts/setup-contract-toolchain.sh scripts/use-chain.sh \
+    scripts/setup.sh scripts/install-agentvault.sh scripts/setup-x402-reference.sh scripts/setup-contract-toolchain.sh scripts/use-chain.sh \
     scripts/start-services.sh scripts/stop-services.sh scripts/post-build.sh docker-compose.yaml \
     go/tools/go.mod go/tools/go.sum .gitignore .env.coston2.example \
     .env.local.coston .gitmodules foundry.lock foundry.toml soldeer.lock remappings.txt \

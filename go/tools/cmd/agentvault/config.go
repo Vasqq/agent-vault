@@ -13,10 +13,9 @@ import (
 // default ~/.agentvault/instance.json, or ./.agentvault.json if $HOME can't
 // be resolved (see defaultInstancePath).
 //
-// Deliberately absent: any signing key or bearer secret. Those come from
-// the environment (DEPLOYMENT_PRIVATE_KEY for the Owner/deploy key,
-// AGENTVAULT_RELAY_KEY for the gateway's gas-only relay key — see
-// docs/MCP_SERVER.md), never from this file, so the config is safe to
+// Deliberately absent: any signing key or bearer secret. The Owner key comes
+// from the checkout's private mode-0600 .env; service keys live in their
+// separate private store (see docs/MCP_SERVER.md), never in this file, so it is safe to
 // print, commit to a personal dotfiles repo, or hand to `agentvault
 // doctor` without leaking anything.
 type Instance struct {

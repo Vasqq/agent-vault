@@ -223,8 +223,11 @@ Agent: agentvault agent start --client codex
 
 `agentvault up` is finite and leaves the enclave/proxy, Gateway, Vendor, and tunnel
 running. It gives Gateway and Vendor separate gas-only service identities and ends with
-`Next: agentvault monitor`. Owner commands read the Owner key through hidden input; the
-raw key is not an MCP input and must not be stored in repository configuration.
+`Next: agentvault monitor`. Owner commands load `DEPLOYMENT_PRIVATE_KEY` from the
+gitignored mode-`0600` repository `.env`; users do not export it. The launcher does not
+supply that key to MCP or the coding client and starts the client with its tested
+allowlisted environment. This is process-level environment hygiene, not a sandbox or
+filesystem-confidentiality claim against another process running as the same OS user.
 
 The manual registration commands above document the client-specific wire shape for
 operators and tests. They are not the safe cold-user launch path.

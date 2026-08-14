@@ -20,7 +20,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto/ecies"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 type monitorChainReader interface {
@@ -61,12 +60,11 @@ func runMonitorCmd(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("open read-only Vault state: %w", err)
 	}
-	ownerKey, clearRaw, err := promptPrivateKey(os.Stdin, cmd.OutOrStdout(), term.ReadPassword)
+	ownerKey, err := loadOwnerPrivateKeyFromWorkingDirectory()
 	if err != nil {
-		return err
+		return fmt.Errorf("read Owner key: %w", err)
 	}
 	monitorKey, _, err := ownerMonitorKey(ownerKey)
-	clearRaw()
 	if ownerKey.D != nil {
 		ownerKey.D.SetInt64(0)
 	}

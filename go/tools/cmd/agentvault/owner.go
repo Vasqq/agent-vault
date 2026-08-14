@@ -390,14 +390,14 @@ func runFundCmd(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	ownerKey, err := promptOwnerPrivateKey(cmd)
+	ownerKey, err := loadOwnerPrivateKeyFromWorkingDirectory()
 	if err != nil {
-		failWith(fmt.Sprintf("read Owner key: %v", err), "re-run in the Owner terminal and enter the key at the hidden prompt")
+		failWith(fmt.Sprintf("read Owner key: %v", err), "put DEPLOYMENT_PRIVATE_KEY in the private root .env and run 'chmod 600 .env'; do not export or source it")
 		return nil
 	}
 	f, err := newChainFunder(inst, ownerKey)
 	if err != nil {
-		failWith(fmt.Sprintf("connect to chain: %v", err), "check Instance.RPCURL and re-enter the Owner key at the hidden prompt")
+		failWith(fmt.Sprintf("connect to chain: %v", err), "check Instance.RPCURL and the Owner key in the private root .env")
 		return nil
 	}
 
@@ -689,14 +689,14 @@ func runPolicySetCmd(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	ownerKey, err := promptOwnerPrivateKey(cmd)
+	ownerKey, err := loadOwnerPrivateKeyFromWorkingDirectory()
 	if err != nil {
-		failWith(fmt.Sprintf("read Owner key: %v", err), "re-run in the Owner terminal and enter the key at the hidden prompt")
+		failWith(fmt.Sprintf("read Owner key: %v", err), "put DEPLOYMENT_PRIVATE_KEY in the private root .env and run 'chmod 600 .env'; do not export or source it")
 		return nil
 	}
 	s, err := newOwnerChainHandle(inst.RPCURL, ownerKey)
 	if err != nil {
-		failWith(fmt.Sprintf("connect to chain: %v", err), "check Instance.RPCURL and re-enter the Owner key at the hidden prompt")
+		failWith(fmt.Sprintf("connect to chain: %v", err), "check Instance.RPCURL and the Owner key in the private root .env")
 		return nil
 	}
 	vAbi, err := abi.JSON(strings.NewReader(ownerVaultABI))

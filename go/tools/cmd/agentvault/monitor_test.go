@@ -280,10 +280,12 @@ func TestMonitor_RendersRetainedRecordsThenFollows(t *testing.T) {
 	}
 }
 
-func TestMonitor_RawOwnerKeyIsNotReadFromEnvironment(t *testing.T) {
+func TestOwnerKeyLoaderIgnoresAmbientEnvironment(t *testing.T) {
+	root := t.TempDir()
+	writeOwnerEnv(t, root, "", 0o600)
 	t.Setenv("DEPLOYMENT_PRIVATE_KEY", strings.Repeat("1", 64))
-	_, _, err := promptPrivateKey(nil, &bytes.Buffer{}, func(int) ([]byte, error) { return nil, errors.New("no terminal input") })
-	if err == nil || !strings.Contains(err.Error(), "no terminal input") {
-		t.Fatalf("promptPrivateKey used ambient environment: %v", err)
+	_, err := loadOwnerPrivateKey(root)
+	if err == nil || !strings.Contains(err.Error(), "DEPLOYMENT_PRIVATE_KEY is empty") {
+		t.Fatalf("Owner-key loader used ambient environment: %v", err)
 	}
 }

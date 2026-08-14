@@ -273,6 +273,9 @@ func rejectRepoPrivateKeys(repoRoot string) error {
 			if _, forbidden := forbiddenRepoPrivateKeys[name]; !forbidden {
 				continue
 			}
+			if relative == ".env" && name == "DEPLOYMENT_PRIVATE_KEY" {
+				continue
+			}
 			value := strings.TrimSpace(parts[1])
 			value = strings.Trim(value, "\"'")
 			if value != "" {

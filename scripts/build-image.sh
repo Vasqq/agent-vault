@@ -59,6 +59,7 @@ if [[ -f "$PROJECT_DIR/.env" ]]; then
 else
     log "No .env found — using defaults (run ./scripts/use-chain.sh first to pick chain + language)."
 fi
+unset DEPLOYMENT_PRIVATE_KEY PRIVATE_KEY AGENTVAULT_OWNER_KEY OWNER_PRIVATE_KEY
 CHAIN="${CHAIN:-}"
 LANGUAGE="${LANGUAGE:-go}"
 VERSION="${TEE_VERSION:-v0.1.0}"

@@ -93,7 +93,8 @@ func TestREADME_OnboardingClaimsMatchCommands(t *testing.T) {
 		"cannot be detected externally", "agentvault policy set",
 		"prompts", "Owner-configured policy",
 		"validated `config/extension.env`", "fresh deployment", "testnet gas", "`reused=false`", "always runs Phase B",
-		"Go 1.25.1+", "`forge`", "`cast`", "hidden prompt",
+		"Go 1.25.1+", "`forge`", "`cast`", "mode `0600`",
+		"DEPLOYMENT_PRIVATE_KEY=", "Do not export or source `.env`",
 		"ngrok config add-authtoken", "short-lived network authentication/readiness probe",
 		"leaves no service running", "spends no gas",
 	} {
@@ -103,7 +104,7 @@ func TestREADME_OnboardingClaimsMatchCommands(t *testing.T) {
 	}
 
 	policy := strings.Index(text, "agentvault policy set \\")
-	prompts := strings.Index(text, "agentvault prompts\n")
+	prompts := strings.Index(text, "### 10. Trip all four rules")
 	demo := strings.Index(text, "agentvault demo\n")
 	if policy < 0 || prompts < 0 || demo < 0 {
 		t.Fatalf("README is missing a policy/prompts/demo command needed for ordering regression: policy=%d prompts=%d demo=%d", policy, prompts, demo)
@@ -119,8 +120,8 @@ func TestREADME_RuleLabShowsApprovedTwoPhaseSequence(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	start := strings.Index(text, "### 10. Trip each rule yourself while watching the Owner terminal")
-	end := strings.Index(text, "### 11. Optional deterministic shortcut: the branded demo")
+	start := strings.Index(text, "### 10. Trip all four rules")
+	end := strings.Index(text, "### Optional: run the branded demo")
 	if start < 0 || end < 0 || end <= start {
 		t.Fatalf("README missing rule-lab section boundaries: start=%d end=%d", start, end)
 	}
@@ -277,8 +278,8 @@ func TestREADME_RuleLabIncludesRunnablePhaseBPolicyCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	start := strings.Index(text, "### 10. Trip each rule yourself while watching the Owner terminal")
-	end := strings.Index(text, "### 11. Optional deterministic shortcut: the branded demo")
+	start := strings.Index(text, "### 10. Trip all four rules")
+	end := strings.Index(text, "### Optional: run the branded demo")
 	if start < 0 || end < 0 || end <= start {
 		t.Fatalf("README missing rule-lab section boundaries: start=%d end=%d", start, end)
 	}
@@ -425,7 +426,7 @@ func TestREADME_OwnerAndAgentLifecycle(t *testing.T) {
 	fund := strings.Index(text, "### 5. Fund your Vault")
 	credential := strings.Index(text, "### 6. Mint a Credential")
 	policy := strings.Index(text, "### 7. Set your private policy")
-	monitor := strings.Index(text, "### 8. Start the Owner monitor")
+	monitor := strings.Index(text, "### 8. Start the Owner view")
 	if up < 0 || fund < 0 || credential < 0 || policy < 0 || monitor < 0 || !(up < fund && fund < credential && credential < policy && policy < monitor) {
 		t.Fatalf("README does not present the Owner lifecycle in up -> fund -> credential -> policy -> monitor order")
 	}
@@ -433,33 +434,40 @@ func TestREADME_OwnerAndAgentLifecycle(t *testing.T) {
 
 func TestREADME_UsesTransparentInstaller(t *testing.T) {
 	text := readRepoDocument(t, "../../../../README.md")
-	start := strings.Index(text, "### 1. Clone and build the CLI")
-	end := strings.Index(text, "### 2. Prepare the safe Coston2 configuration")
+	start := strings.Index(text, "### 1. Clone and install")
+	end := strings.Index(text, "### 2. Configure Coston2")
 	if start < 0 || end < 0 || end <= start {
 		t.Fatalf("README missing install section boundaries: start=%d end=%d", start, end)
 	}
 	section := text[start:end]
 	requireDocumentText(t, section,
+		"source ./scripts/setup.sh",
 		"./scripts/install-agentvault.sh",
-		`export PATH="${AGENTVAULT_BIN_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}:$PATH"`,
 		"./scripts/setup-contract-toolchain.sh",
 		"./scripts/setup-x402-reference.sh",
 	)
-	for _, stale := range []string{"cd go/tools", "go build -o", "mkdir -p \"$AGENTVAULT_BIN_DIR\""} {
+	for _, stale := range []string{"cd go/tools", "go build -o", "mkdir -p \"$AGENTVAULT_BIN_DIR\"", "export PATH="} {
 		if strings.Contains(section, stale) {
 			t.Errorf("README install section still contains manual build step %q", stale)
 		}
 	}
 }
 
-func TestCoston2Template_DirectsOwnerKeyToHiddenPrompt(t *testing.T) {
+func TestCoston2Template_ProvidesEmptyOwnerKeyField(t *testing.T) {
 	text := readRepoDocument(t, "../../../../.env.coston2.example")
-	requireDocumentText(t, text, "Owner key enters only through the CLI hidden prompt", "never add it to this file")
+	requireDocumentText(t, text, "https://faucet.flare.network/coston2", "DEPLOYMENT_PRIVATE_KEY=")
+	assignments := 0
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "#") && strings.HasPrefix(line, "DEPLOYMENT_PRIVATE_KEY=") {
-			t.Fatalf("tracked Coston2 template contains an active Owner-key assignment: %q", line)
+		if strings.HasPrefix(line, "DEPLOYMENT_PRIVATE_KEY=") {
+			assignments++
+			if line != "DEPLOYMENT_PRIVATE_KEY=" {
+				t.Fatalf("tracked Coston2 template contains a non-empty Owner key: %q", line)
+			}
 		}
+	}
+	if assignments != 1 {
+		t.Fatalf("tracked Coston2 template has %d active Owner-key fields, want exactly one empty field", assignments)
 	}
 }
 
@@ -478,16 +486,19 @@ func TestREADME_NoOwnerKeyExportOrSourceInstruction(t *testing.T) {
 	for _, forbidden := range []string{
 		"export DEPLOYMENT_PRIVATE_KEY",
 		"source .env",
+		"set -a && source .env",
 		"DEPLOYMENT_PRIVATE_KEY=<",
-		"set as `DEPLOYMENT_PRIVATE_KEY`",
 	} {
 		if strings.Contains(text, forbidden) {
 			t.Errorf("README still instructs the user to expose the Owner key through shell/repository state: %q", forbidden)
 		}
 	}
 	requireDocumentText(t, text,
-		"hidden prompt",
-		"must not be stored in the repository `.env`",
+		"DEPLOYMENT_PRIVATE_KEY=",
+		"mode `0600`",
+		"Do not export or source `.env`",
+		"never passed to your agent or long-running services",
+		"same OS user can still read that file",
 		"dedicated low-balance Gateway and Vendor service keys",
 	)
 }
@@ -516,7 +527,6 @@ func TestREADME_ConnectedTwoTerminalJudgeStory(t *testing.T) {
 		"`--rate` and `--seconds` → rate-limit",
 		"`--vendor` → vendor-allowlist",
 		"agentvault agent start --client codex",
-		"connected decline proof is deferred because the test account reached its weekly limit",
 		"Press Ctrl-C in the Owner terminal",
 		"Restart `agentvault monitor`; its mode-`0600` journal persists across the restart",
 		"./scripts/agentvault-vendors.sh --wait-ready",

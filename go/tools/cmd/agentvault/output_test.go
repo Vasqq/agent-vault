@@ -153,7 +153,7 @@ func TestBanner_Present(t *testing.T) {
 	}
 }
 
-func TestDemoHelp_OptionalShortcutUsesHiddenOwnerKeyPrompt(t *testing.T) {
+func TestDemoHelp_OptionalShortcutUsesPrivateOwnerEnv(t *testing.T) {
 	root := newRootCmd()
 	var buf bytes.Buffer
 	root.SetOut(&buf)
@@ -163,12 +163,12 @@ func TestDemoHelp_OptionalShortcutUsesHiddenOwnerKeyPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	for _, want := range []string{"optional deterministic shortcut", "Owner private key", "hidden prompt"} {
+	for _, want := range []string{"optional deterministic shortcut", "Owner private key", "DEPLOYMENT_PRIVATE_KEY", ".env"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("demo help missing %q:\n%s", want, out)
 		}
 	}
-	for _, stale := range []string{"DEPLOYMENT_PRIVATE_KEY", "AGENTVAULT_CREDENTIAL is an optional override"} {
+	for _, stale := range []string{"hidden prompt", "AGENTVAULT_CREDENTIAL is an optional override"} {
 		if strings.Contains(out, stale) {
 			t.Errorf("demo help still contains stale environment guidance %q:\n%s", stale, out)
 		}

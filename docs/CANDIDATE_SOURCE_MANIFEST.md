@@ -20,7 +20,8 @@ Owner-controlled gate.
   `go/tools/cmd/register-tee/`, `go/tools/cmd/check-tee-state/`, and
   `go/tools/pkg/{agentpay,configs,fccutils,support,contracts,utils,validate}/`.
 - Setup and vendor paths: `scripts/agentvault-up.sh`,
-  `scripts/agentvault-vendors.sh`, `scripts/setup-x402-reference.sh`,
+  `scripts/agentvault-vendors.sh`, `scripts/setup.sh`,
+  `scripts/install-agentvault.sh`, `scripts/setup-x402-reference.sh`,
   `scripts/setup-contract-toolchain.sh`,
   `scripts/x402-server.sh`, `scripts/use-chain.sh`,
   `scripts/start-services.sh`, `scripts/stop-services.sh`,
@@ -89,6 +90,7 @@ git ls-files --error-unmatch \
   go/tools/pkg/contracts/sign/sign.go go/tools/pkg/utils/instructions.go \
   go/tools/pkg/validate/checks.go \
   scripts/agentvault-up.sh scripts/agentvault-vendors.sh \
+  scripts/setup.sh scripts/install-agentvault.sh \
   scripts/setup-x402-reference.sh scripts/setup-contract-toolchain.sh \
   scripts/generate-bindings.sh scripts/start-services.sh \
   scripts/stop-services.sh .env.example .env.coston2.example \

@@ -268,8 +268,8 @@ func newDemoCmd() *cobra.Command {
 			"Self-contained: each run resets and re-funds your Vault to exactly 1.00 USDT0,\n" +
 			"then sets its OWN fresh demo policy (not whatever 'agentvault policy set'\n" +
 			"configured) so the same three-settle-plus-decline arc reproduces every time.\n" +
-			"Needs only a running instance ('agentvault up'); it requests the gas-funded\n" +
-			"Owner private key through a hidden prompt. To try\n" +
+			"Needs only a running instance ('agentvault up') and the gas-funded Owner private key\n" +
+			"as DEPLOYMENT_PRIVATE_KEY in the private root .env (mode 0600). To try\n" +
 			"YOUR OWN policy with your OWN agent instead, see 'agentvault prompts'.",
 		RunE: runDemoCmd,
 	}

@@ -72,7 +72,7 @@ type vaultController interface {
 // ~:778-796) against the Owner's own deployed Vault. It reuses owner.go's
 // newOwnerChainHandle + send/sendOrRevertErr — the SAME Owner-key signing
 // path 'fund' and 'policy set' already use — rather than dialing the chain
-// or loading DEPLOYMENT_PRIVATE_KEY a second time.
+// or loading the Owner key a second time.
 type chainVaultController struct {
 	s      *support.Support
 	vaultC *bind.BoundContract
@@ -147,14 +147,14 @@ func runPauseCmd(cmd *cobra.Command, args []string) error {
 		failWith(err.Error(), "run 'agentvault up' first")
 		return nil
 	}
-	ownerKey, err := promptOwnerPrivateKey(cmd)
+	ownerKey, err := loadOwnerPrivateKeyFromWorkingDirectory()
 	if err != nil {
-		failWith(fmt.Sprintf("read Owner key: %v", err), "re-run in the Owner terminal and enter the key at the hidden prompt")
+		failWith(fmt.Sprintf("read Owner key: %v", err), "put DEPLOYMENT_PRIVATE_KEY in the private root .env and run 'chmod 600 .env'; do not export or source it")
 		return nil
 	}
 	vc, err := newChainVaultController(inst, ownerKey)
 	if err != nil {
-		failWith(fmt.Sprintf("connect to chain: %v", err), "check Instance.RPCURL and re-enter the Owner key at the hidden prompt")
+		failWith(fmt.Sprintf("connect to chain: %v", err), "check Instance.RPCURL and the Owner key in the private root .env")
 		return nil
 	}
 	if err := runPause(cmd.Context(), vc); err != nil {
@@ -171,14 +171,14 @@ func runUnpauseCmd(cmd *cobra.Command, args []string) error {
 		failWith(err.Error(), "run 'agentvault up' first")
 		return nil
 	}
-	ownerKey, err := promptOwnerPrivateKey(cmd)
+	ownerKey, err := loadOwnerPrivateKeyFromWorkingDirectory()
 	if err != nil {
-		failWith(fmt.Sprintf("read Owner key: %v", err), "re-run in the Owner terminal and enter the key at the hidden prompt")
+		failWith(fmt.Sprintf("read Owner key: %v", err), "put DEPLOYMENT_PRIVATE_KEY in the private root .env and run 'chmod 600 .env'; do not export or source it")
 		return nil
 	}
 	vc, err := newChainVaultController(inst, ownerKey)
 	if err != nil {
-		failWith(fmt.Sprintf("connect to chain: %v", err), "check Instance.RPCURL and re-enter the Owner key at the hidden prompt")
+		failWith(fmt.Sprintf("connect to chain: %v", err), "check Instance.RPCURL and the Owner key in the private root .env")
 		return nil
 	}
 	if err := runUnpause(cmd.Context(), vc); err != nil {
@@ -288,15 +288,15 @@ func runWithdrawCmd(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	ownerKey, err := promptOwnerPrivateKey(cmd)
+	ownerKey, err := loadOwnerPrivateKeyFromWorkingDirectory()
 	if err != nil {
-		failWith(fmt.Sprintf("read Owner key: %v", err), "re-run in the Owner terminal and enter the key at the hidden prompt")
+		failWith(fmt.Sprintf("read Owner key: %v", err), "put DEPLOYMENT_PRIVATE_KEY in the private root .env and run 'chmod 600 .env'; do not export or source it")
 		return nil
 	}
 	owner := crypto.PubkeyToAddress(ownerKey.PublicKey)
 	vc, err := newChainVaultController(inst, ownerKey)
 	if err != nil {
-		failWith(fmt.Sprintf("connect to chain: %v", err), "check Instance.RPCURL and re-enter the Owner key at the hidden prompt")
+		failWith(fmt.Sprintf("connect to chain: %v", err), "check Instance.RPCURL and the Owner key in the private root .env")
 		return nil
 	}
 

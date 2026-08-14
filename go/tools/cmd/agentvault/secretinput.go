@@ -1,21 +1,13 @@
 package main
 
 import (
-	"crypto/ecdsa"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
-
-	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 type hiddenReader func(fd int) ([]byte, error)
-
-var ownerHiddenReader hiddenReader = term.ReadPassword
-var ownerInput = os.Stdin
 
 func promptHidden(in *os.File, out io.Writer, read hiddenReader, label string) ([]byte, func(), error) {
 	fmt.Fprintf(out, "%s (hidden): ", label)
@@ -35,36 +27,6 @@ func promptHidden(in *os.File, out io.Writer, read hiddenReader, label string) (
 		return nil, func() {}, fmt.Errorf("read %s: %w", label, err)
 	}
 	return raw, cleanup, nil
-}
-
-func promptPrivateKey(in *os.File, out io.Writer, read hiddenReader) (*ecdsa.PrivateKey, func(), error) {
-	raw, cleanup, err := promptHidden(in, out, read, "Owner private key")
-	if err != nil {
-		return nil, func() {}, err
-	}
-	keyBytes, err := decodePrivateKeyBytes(raw)
-	if err != nil {
-		cleanup()
-		return nil, func() {}, err
-	}
-	key, keyErr := crypto.ToECDSA(keyBytes)
-	for i := range keyBytes {
-		keyBytes[i] = 0
-	}
-	if keyErr != nil {
-		cleanup()
-		return nil, func() {}, fmt.Errorf("parse Owner key: %w", keyErr)
-	}
-	return key, cleanup, nil
-}
-
-func promptOwnerPrivateKey(cmd *cobra.Command) (*ecdsa.PrivateKey, error) {
-	key, clearRaw, err := promptPrivateKey(ownerInput, cmd.OutOrStdout(), ownerHiddenReader)
-	if err != nil {
-		return nil, err
-	}
-	clearRaw()
-	return key, nil
 }
 
 func decodePrivateKeyBytes(raw []byte) ([]byte, error) {

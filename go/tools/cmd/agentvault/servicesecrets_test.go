@@ -136,16 +136,22 @@ func TestServiceGasTarget_CoversApprovedRuleLabBurst(t *testing.T) {
 	}
 }
 
-func TestUp_RejectsPrivateKeyInKnownRepoEnvFiles(t *testing.T) {
+func TestUp_AllowsOwnerKeyOnlyInRootEnv(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "config", "coston2"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("DEPLOYMENT_PRIVATE_KEY=secret\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("DEPLOYMENT_PRIVATE_KEY="+inertOwnerKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := rejectRepoPrivateKeys(root); err != nil {
+		t.Fatalf("root Owner key rejected: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("PRIVATE_KEY=secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := rejectRepoPrivateKeys(root); err == nil || !strings.Contains(err.Error(), ".env") {
-		t.Fatalf("error=%v", err)
+		t.Fatalf("infrastructure private key was not rejected: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("DEPLOYMENT_PRIVATE_KEY=\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -221,6 +227,18 @@ func TestUp_BackgroundChildEnvironmentsExcludeOwnerKey(t *testing.T) {
 	for _, want := range []string{"unset DEPLOYMENT_PRIVATE_KEY", "AGENTVAULT_RELAY_KEY=\"$GATEWAY_KEY\"", "AGENTVAULT_VENDOR_KEY=\"$VENDOR_KEY\""} {
 		if !strings.Contains(text, want) {
 			t.Errorf("script missing %q", want)
+		}
+	}
+}
+
+func TestServiceScriptsScrubOwnerKeyAfterLoadingEnv(t *testing.T) {
+	for _, name := range []string{"start-services.sh", "stop-services.sh", "build-image.sh"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "unset DEPLOYMENT_PRIVATE_KEY") {
+			t.Errorf("%s does not scrub the Owner key after reading .env", name)
 		}
 	}
 }

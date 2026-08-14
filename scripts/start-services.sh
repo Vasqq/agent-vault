@@ -46,6 +46,9 @@ if [[ -f "$CONFIG_FILE" ]]; then
     source "$CONFIG_FILE"
 fi
 
+# Owner authorization is only for short-lived CLI/deployment subprocesses.
+unset DEPLOYMENT_PRIVATE_KEY PRIVATE_KEY AGENTVAULT_OWNER_KEY OWNER_PRIVATE_KEY
+
 # Chain precedence: an explicit --chain wins; otherwise use CHAIN from .env
 # (set by use-chain.sh); otherwise fall back to the LOCAL_MODE default below.
 CHAIN="${CHAIN_ARG:-${CHAIN:-}}"

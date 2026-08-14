@@ -8,7 +8,7 @@
 // Both commands are read-only — no signing key, no chain transaction, no
 // enclave instruction. That is a deliberate departure from owner.go's
 // pattern (fund/policy set both dial through newOwnerChainHandle, which
-// requires DEPLOYMENT_PRIVATE_KEY): a developer running 'agentvault doctor'
+// requires the Owner key): a developer running 'agentvault doctor'
 // to find out why something is broken should not ALSO need their signing
 // key configured just to read chain state. newChainHealthReader dials the
 // chain directly (ethclient.Dial, no key) — mirrors
