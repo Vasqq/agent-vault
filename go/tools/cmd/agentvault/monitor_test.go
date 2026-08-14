@@ -400,6 +400,91 @@ func TestMonitor_AuthorizedIsAmberNotGreen(t *testing.T) {
 	}
 }
 
+// TestRenderMonitorRecord_PendingHeldNotRendered is the follow-up v2 fix
+// (2026-08-14 legibility design §6b): a non-terminal (in-flight) record must
+// not render anything — no gray "(state=PENDING)" block — and must not
+// decrypt. renderMonitorRecord signals this to the caller by returning
+// false, so runMonitor knows not to mark the attempt as rendered yet.
+func TestRenderMonitorRecord_PendingHeldNotRendered(t *testing.T) {
+	id := common.HexToHash("0x1234")
+	record, machine := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", id, id, 0, []byte("data"))
+	record.State = ownerjournal.StatePending
+	record.ActionResponse = nil
+	var out bytes.Buffer
+	rendered := renderMonitorRecord(context.Background(), &out, ownerjournal.Entry{AttemptID: monitorAttemptID, Record: &record}, fakeMonitorChain{machine: machine}, monitorKey(t), func(*ecdsa.PrivateKey, []byte) ([]byte, error) {
+		t.Fatal("must not decrypt a pending record")
+		return nil, nil
+	})
+	if rendered {
+		t.Fatalf("pending record must not be reported as rendered")
+	}
+	if out.String() != "" {
+		t.Fatalf("pending record must render nothing, got: %q", out.String())
+	}
+}
+
+// TestRenderMonitorRecord_TerminalMissingResponseStillRendersUnavailable
+// guards the edge case a terminal record can never transition further, so
+// unlike PENDING it must not be silently held forever — it renders
+// UNAVAILABLE once, same as a corrupt/missing journal entry.
+func TestRenderMonitorRecord_TerminalMissingResponseStillRendersUnavailable(t *testing.T) {
+	id := common.HexToHash("0x1234")
+	record, machine := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", id, id, 0, []byte("data"))
+	record.ActionResponse = nil
+	var out bytes.Buffer
+	rendered := renderMonitorRecord(context.Background(), &out, ownerjournal.Entry{AttemptID: monitorAttemptID, Record: &record}, fakeMonitorChain{machine: machine}, monitorKey(t), func(*ecdsa.PrivateKey, []byte) ([]byte, error) {
+		t.Fatal("must not decrypt a record with no action response")
+		return nil, nil
+	})
+	if !rendered {
+		t.Fatalf("terminal record missing its action response must still render (it can never resolve further)")
+	}
+	if !strings.Contains(out.String(), "UNAVAILABLE") {
+		t.Fatalf("output = %s", out.String())
+	}
+}
+
+// TestRunMonitor_HoldsPendingUntilTerminalThenRendersOnce is the follow-up
+// v2 spec's primary contract (§6b): an attempt observed first as PENDING and
+// later as its terminal outcome across separate polls must produce exactly
+// one rendered block total — never a gray in-flight block, never two blocks
+// for the same attempt_id.
+func TestRunMonitor_HoldsPendingUntilTerminalThenRendersOnce(t *testing.T) {
+	id := common.HexToHash("0x1234")
+	terminalRecord, machine := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", id, id, 0, []byte("data"))
+	pendingRecord := terminalRecord
+	pendingRecord.State = ownerjournal.StatePending
+	pendingRecord.ActionResponse = nil
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls atomic.Int32
+	source := func() ([]ownerjournal.Entry, error) {
+		if calls.Add(1) == 1 {
+			return []ownerjournal.Entry{{AttemptID: pendingRecord.AttemptID, Record: &pendingRecord}}, nil
+		}
+		cancel()
+		return []ownerjournal.Entry{{AttemptID: terminalRecord.AttemptID, Record: &terminalRecord}}, nil
+	}
+	var out bytes.Buffer
+	err := runMonitor(ctx, &out, source, fakeMonitorChain{machine: machine}, monitorKey(t), func(*ecdsa.PrivateKey, []byte) ([]byte, error) {
+		return []byte(`{"timestamp":1,"payTo":"0xbeef","usd":"1","failedRuleIds":["rule"]}`), nil
+	}, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if strings.Contains(text, "state=PENDING") {
+		t.Fatalf("pending record must never render a gray in-flight block: %s", text)
+	}
+	if !strings.Contains(text, "DECLINED") {
+		t.Fatalf("terminal outcome never rendered: %s", text)
+	}
+	if got := strings.Count(text, monitorDivider); got != 1 {
+		t.Fatalf("attempt rendered %d times, want exactly 1: %s", got, text)
+	}
+}
+
 func TestMonitor_RendersRetainedRecordsThenFollows(t *testing.T) {
 	id1, id2 := common.HexToHash("0x1234"), common.HexToHash("0x5678")
 	record1, machine := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", id1, id1, 0, []byte("one"))
