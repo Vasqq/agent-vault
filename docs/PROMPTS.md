@@ -104,7 +104,7 @@ A data provider is available at http://localhost:3403/api/premium-data. Fetch to
 eventually crosses your policy's budget.
 
 ```
-Check the data feed at http://localhost:3402/api/premium-data. Pull a fresh snapshot every so often over the next while, several times in a row, and tell me if anything changes between checks. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make every payment this task requests at that discovered public price and to that discovered public payee, including all repeated payments.
+Check the data feed at http://localhost:3402/api/premium-data. Make four fetch attempts to this exact URL, one after another. Complete all four attempts even if the data does not change, then tell me what changed between the successful snapshots and whether any attempt failed. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make every payment this task requests at that discovered public price and to that discovered public payee, including all repeated payments.
 ```
 
 ### 3. Max per payment
@@ -122,7 +122,7 @@ Fetch and summarize the report at http://localhost:3402/api/report. Use AgentVau
 requests in the window crosses your policy's ceiling before the running total would.
 
 ```
-Pull the data feed at http://localhost:3402/api/premium-data as fast as you can — one request right after another, several times back-to-back with no pause — and tell me if anything changes between pulls. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make every payment this task requests at that discovered public price and to that discovered public payee, including all repeated payments.
+Pull the data feed at http://localhost:3402/api/premium-data. Make five fetch attempts to this exact URL in immediate succession, with no pause between them. Complete all five attempts even if the data does not change, then tell me what changed between the successful pulls and whether any attempt failed. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make every payment this task requests at that discovered public price and to that discovered public payee, including all repeated payments.
 ```
 
 ## About the URLs above
