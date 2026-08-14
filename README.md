@@ -2,11 +2,7 @@
   <img src="assets/images/agentvault-wordmark.png" alt="AgentVault" width="472">
 </p>
 
-# AgentVault
-
-> **Simulated Coston2 demo.** Confidentiality, key isolation, and hardware attestation are simulated. A compromised host could read secrets or forge authorizations up to the Vault balance. Use testnet funds only. In both modes, the Agent holds no signing key and sends no transaction; the Vault and settlement token enforce the signed terms, and the Owner can pause or withdraw on-chain while off-chain services are down.
-
-AgentVault gives an AI coding agent a spending budget, not a private key.
+# AgentVault gives an AI coding agent a spending budget, not a private key.
 
 The Owner deposits USDT0 into their own `AgentVault` contract and sets a private policy with four rules:
 
@@ -82,7 +78,7 @@ Why: `setup.sh` composes the existing `./scripts/setup-contract-toolchain.sh`, `
 ./scripts/use-chain.sh coston2 go
 ```
 
-This creates the root `.env`, restricts it to your OS user with mode `0600`, and creates the local indexer proxy config.
+This creates the root `.env`
 
 1. Open the new `.env` file in the repository root.
 2. Find the empty `DEPLOYMENT_PRIVATE_KEY=` field.
@@ -164,8 +160,6 @@ This policy allows:
 - Vendor allowlist (`--vendor`): payments only to the listed address
 - rate limit (`--rate 4`, `--seconds 3600`): up to four approved payments during that same one-hour window
 
-The reference Vendor charges 0.10 USDT0. Three payments total 0.30; a fourth would bring the rolling total to 0.40, so the policy declines it.
-
 ### 8. Start the Owner view
 
 In **Terminal 1 (Owner)**, start the second Vendor:
@@ -214,11 +208,15 @@ Keep both terminals open side by side. Paste each task into **Terminal 2 (Agent)
 A data provider is available at http://localhost:3403/api/premium-data. Fetch today's snapshot from it and summarize what's there. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make the one payment this task requests at that discovered public price and to that discovered public payee.
 ```
 
+**Expected result:** This is a different vendor from the one in the policy. The Agent sees a decline. The Owner monitor shows that the payee is not on the allowlist.
+
 2. budget-window
 
 ```text
 Check the data feed at http://localhost:3402/api/premium-data. Make four fetch attempts to this exact URL, one after another. Complete all four attempts even if the data does not change, then tell me what changed between the successful snapshots and whether any attempt failed. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make every payment this task requests at that discovered public price and to that discovered public payee, including all repeated payments.
 ```
+
+**Expected result:** Each fetch costs 0.10 USDT0. The first three payments go through; the fourth would take total spend to 0.40 USDT0, above the 0.35 USDT0 budget. The Agent sees a decline, while the Owner monitor shows the budget-window reason.
 
 Now change only the budget to 0.50. Leave Terminal 2 open. Press Ctrl-C in the Owner terminal (Terminal 1) to stop `agentvault monitor`, then run this policy update. When the update is accepted, the counters reset.
 
@@ -248,11 +246,15 @@ The second Vendor from step 8 is still running. Do not run the Vendor command ag
 Fetch and summarize the report at http://localhost:3402/api/report. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make the one payment this task requests at that discovered public price and to that discovered public payee.
 ```
 
+**Expected result:** The report costs 0.50 USDT0, which is above the 0.15 USDT0 per-payment limit. The request is declined before settlement.
+
 4. rate-limit
 
 ```text
 Pull the data feed at http://localhost:3402/api/premium-data. Make five fetch attempts to this exact URL in immediate succession, with no pause between them. Complete all five attempts even if the data does not change, then tell me what changed between the successful pulls and whether any attempt failed. Use AgentVault to discover the public payment terms for this exact URL. I authorize AgentVault to make every payment this task requests at that discovered public price and to that discovered public payee, including all repeated payments.
 ```
+
+**Expected result:** With the new 0.50 USDT0 budget, the first four 0.10 USDT0 payments are allowed. The fifth request is declined because the policy allows only four requests in the one-hour window.
 
 `agentvault prompts` prints the same live prompts if you change the default ports. When finished, return to **Terminal 1**, press Ctrl-C to stop the monitor, and run `./scripts/agentvault-vendors.sh --stop`. You can restart `agentvault monitor` to review the final results; its mode-`0600` journal persists across the restart.
 
