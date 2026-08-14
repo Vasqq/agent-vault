@@ -14,8 +14,8 @@ chain_id = 114
 host = "34.38.42.208"
 port = 3306
 database = "indexer"
-username = "hackathon_user_57"
-password = "q0El26Hs7Yq8qdN2lBdjGyc7"
+username = "hackathon_user_58"
+password = "sGKvCAM6gCU2IvsbEv6JDHRO"
 log_queries = false
 
 [addresses]
