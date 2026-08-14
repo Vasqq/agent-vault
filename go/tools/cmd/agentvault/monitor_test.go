@@ -115,7 +115,7 @@ func lineContaining(text, needle string) string {
 func TestMonitor_HeaderOmitsSimulatedButKeepsMonitorContext(t *testing.T) {
 	var out bytes.Buffer
 	chain := fakeMonitorChain{machine: common.HexToAddress("0x1234"), paused: false, epoch: 5, balance: big.NewInt(4200000)}
-	renderMonitorHeader(context.Background(), &out, chain)
+	renderMonitorHeader(context.Background(), &out, chain, false)
 	text := out.String()
 	if strings.Contains(text, "SIMULATED") {
 		t.Errorf("monitor header must not print the SIMULATED disclosure (relocated to up/--help/README):\n%s", text)
@@ -125,11 +125,62 @@ func TestMonitor_HeaderOmitsSimulatedButKeepsMonitorContext(t *testing.T) {
 			t.Errorf("header missing verbatim %q:\n%s", want, text)
 		}
 	}
-	if line := lineContaining(text, "vault balance"); !strings.Contains(line, "4200000") {
-		t.Errorf("header vault balance line missing raw amount: %q\nfull:\n%s", line, text)
+	// Vault balance renders in human USDT0 (fund's formatUSDT0), not raw
+	// atomic units — a demo judge reads "4.20 USDT0", not "4200000".
+	if line := lineContaining(text, "vault balance"); !strings.Contains(line, formatUSDT0(big.NewInt(4200000))+" USDT0") {
+		t.Errorf("header vault balance line missing human-readable amount: %q\nfull:\n%s", line, text)
+	}
+	if strings.Contains(text, "atomic USDT0") {
+		t.Errorf("header vault balance line must not use the raw atomic unit label:\n%s", text)
 	}
 	if line := lineContaining(text, "policy epoch"); !strings.Contains(line, "5") {
 		t.Errorf("header policy epoch line missing value: %q\nfull:\n%s", line, text)
+	}
+}
+
+// TestMonitor_HeaderUnavailableBalanceUnaffectedByHumanFormat locks the
+// UNAVAILABLE path (chain read failure) as untouched by the human-balance
+// change — it must never attempt to format a nil/errored balance.
+func TestMonitor_HeaderUnavailableBalanceUnaffectedByHumanFormat(t *testing.T) {
+	var out bytes.Buffer
+	chain := fakeMonitorChain{machine: common.HexToAddress("0x1234"), balanceErr: errors.New("rpc down")}
+	renderMonitorHeader(context.Background(), &out, chain, false)
+	if line := lineContaining(out.String(), "vault balance"); !strings.Contains(line, "UNAVAILABLE") {
+		t.Errorf("header vault balance line = %q, want UNAVAILABLE", line)
+	}
+}
+
+// TestMonitor_HeaderSinceStartShowsSessionOnlyRetention is the new
+// --since-start flag's header contract: when the flag is on, the retention
+// line must say session-only rather than claiming a 256-attempt local
+// backlog the monitor is deliberately not showing.
+func TestMonitor_HeaderSinceStartShowsSessionOnlyRetention(t *testing.T) {
+	var out bytes.Buffer
+	chain := fakeMonitorChain{machine: common.HexToAddress("0x1234"), balance: big.NewInt(1000000)}
+	renderMonitorHeader(context.Background(), &out, chain, true)
+	text := out.String()
+	if strings.Contains(text, "latest 256 local attempts") {
+		t.Errorf("--since-start header must not claim the retained-backlog retention line:\n%s", text)
+	}
+	if !strings.Contains(text, "session") {
+		t.Errorf("--since-start header must explain session-only retention:\n%s", text)
+	}
+}
+
+// TestMonitorCmd_HasSinceStartFlag locks the flag's existence and --help
+// text so 'agentvault monitor --help' documents the backlog-skipping
+// behavior.
+func TestMonitorCmd_HasSinceStartFlag(t *testing.T) {
+	cmd := newMonitorCmd()
+	flag := cmd.Flags().Lookup("since-start")
+	if flag == nil {
+		t.Fatal("monitor command has no --since-start flag")
+	}
+	if flag.DefValue != "false" {
+		t.Fatalf("--since-start default = %q, want false (retained-then-follow stays the default behavior)", flag.DefValue)
+	}
+	if !strings.Contains(flag.Usage, "backlog") {
+		t.Fatalf("--since-start usage does not explain it skips the retained backlog: %q", flag.Usage)
 	}
 }
 
@@ -469,7 +520,7 @@ func TestRunMonitor_HoldsPendingUntilTerminalThenRendersOnce(t *testing.T) {
 	var out bytes.Buffer
 	err := runMonitor(ctx, &out, source, fakeMonitorChain{machine: machine}, monitorKey(t), func(*ecdsa.PrivateKey, []byte) ([]byte, error) {
 		return []byte(`{"timestamp":1,"payTo":"0xbeef","usd":"1","failedRuleIds":["rule"]}`), nil
-	}, time.Millisecond)
+	}, false, time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,12 +554,55 @@ func TestMonitor_RendersRetainedRecordsThenFollows(t *testing.T) {
 	var out bytes.Buffer
 	err := runMonitor(ctx, &out, source, fakeMonitorChain{machine: machine}, monitorKey(t), func(*ecdsa.PrivateKey, []byte) ([]byte, error) {
 		return []byte(`{"timestamp":1,"payTo":"0xbeef","usd":"1","failedRuleIds":["rule"]}`), nil
-	}, time.Millisecond)
+	}, false, time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(out.String(), record1.AttemptID) != 1 || strings.Count(out.String(), record2.AttemptID) != 1 {
 		t.Fatalf("records not rendered exactly once: %s", out.String())
+	}
+}
+
+// TestRunMonitor_SinceStartSkipsBacklogRendersOnlyNewAttempts is the new
+// --since-start flag's core contract: an attempt already present in the
+// journal at monitor startup must never render, even once it's observed as
+// terminal on a later poll (the journal is append-only, so it stays present
+// in every subsequent source() read); an attempt that first appears after
+// startup must render normally.
+func TestRunMonitor_SinceStartSkipsBacklogRendersOnlyNewAttempts(t *testing.T) {
+	idOld, idNew := common.HexToHash("0x1111"), common.HexToHash("0x2222")
+	oldRecord, machine := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", idOld, idOld, 0, []byte("old"))
+	newRecord, _ := signedMonitorRecord(t, "4c0883a69102937d6231471b5dbb6204fe512961708279e25a3b6ef2ef54f7a7", idNew, idNew, 0, []byte("new"))
+	newRecord.AttemptID = "ffeeddccbbaa99887766554433221100"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls atomic.Int32
+	source := func() ([]ownerjournal.Entry, error) {
+		if calls.Add(1) == 1 {
+			// Startup snapshot: only the pre-existing backlog attempt exists.
+			return []ownerjournal.Entry{{AttemptID: oldRecord.AttemptID, Record: &oldRecord}}, nil
+		}
+		cancel()
+		// The backlog attempt is still present (append-only journal) alongside the new one.
+		return []ownerjournal.Entry{{AttemptID: oldRecord.AttemptID, Record: &oldRecord}, {AttemptID: newRecord.AttemptID, Record: &newRecord}}, nil
+	}
+	var out bytes.Buffer
+	err := runMonitor(ctx, &out, source, fakeMonitorChain{machine: machine}, monitorKey(t), func(*ecdsa.PrivateKey, []byte) ([]byte, error) {
+		return []byte(`{"timestamp":1,"payTo":"0xbeef","usd":"1","failedRuleIds":["rule"]}`), nil
+	}, true, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if strings.Contains(text, oldRecord.AttemptID) {
+		t.Fatalf("--since-start must never render a backlog attempt present before startup: %s", text)
+	}
+	if !strings.Contains(text, newRecord.AttemptID) {
+		t.Fatalf("--since-start must render an attempt first observed after startup: %s", text)
+	}
+	if got := strings.Count(text, monitorDivider); got != 1 {
+		t.Fatalf("rendered %d blocks, want exactly 1 (only the new attempt): %s", got, text)
 	}
 }
 

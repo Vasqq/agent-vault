@@ -41,11 +41,13 @@ type ownerDecisionDetail struct {
 type monitorEntrySource func() ([]ownerjournal.Entry, error)
 
 func newMonitorCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "monitor",
 		Short: "Watch verified Owner-only payment outcomes.",
 		RunE:  runMonitorCmd,
 	}
+	cmd.Flags().Bool("since-start", false, "render only attempts observed after this monitor run starts, skipping the retained backlog")
+	return cmd
 }
 
 func runMonitorCmd(cmd *cobra.Command, _ []string) error {
@@ -80,9 +82,10 @@ func runMonitorCmd(cmd *cobra.Command, _ []string) error {
 	source := func() ([]ownerjournal.Entry, error) {
 		return ownerjournal.ReadEntries(journalDir)
 	}
+	sinceStart, _ := cmd.Flags().GetBool("since-start")
 	monitorColor = monitorColorEnabled(cmd.OutOrStdout())
 	fmt.Fprintf(cmd.OutOrStdout(), "vault: %s\n", inst.Vault)
-	return runMonitor(cmd.Context(), cmd.OutOrStdout(), source, chain, monitorKey, decryptOwnerDetail, 250*time.Millisecond)
+	return runMonitor(cmd.Context(), cmd.OutOrStdout(), source, chain, monitorKey, decryptOwnerDetail, sinceStart, 250*time.Millisecond)
 }
 
 func decryptOwnerDetail(key *ecdsa.PrivateKey, ciphertext []byte) ([]byte, error) {
@@ -96,12 +99,26 @@ func decryptOwnerDetail(key *ecdsa.PrivateKey, ciphertext []byte) ([]byte, error
 	return plain, nil
 }
 
-func runMonitor(ctx context.Context, out io.Writer, source monitorEntrySource, chain monitorChainReader, monitorKey *ecdsa.PrivateKey, decrypt monitorDecrypt, pollInterval time.Duration) error {
+// runMonitor drives the append-only poll loop. When sinceStart is true, the
+// journal's pre-existing attempt_ids are snapshotted once at startup and
+// permanently excluded from rendering — even once they resolve to a
+// terminal outcome on a later poll — so only attempts first observed after
+// this run started are ever shown.
+func runMonitor(ctx context.Context, out io.Writer, source monitorEntrySource, chain monitorChainReader, monitorKey *ecdsa.PrivateKey, decrypt monitorDecrypt, sinceStart bool, pollInterval time.Duration) error {
 	if pollInterval <= 0 {
 		pollInterval = 250 * time.Millisecond
 	}
-	renderMonitorHeader(ctx, out, chain)
+	renderMonitorHeader(ctx, out, chain, sinceStart)
 	renderedTerminal := make(map[string]bool)
+	if sinceStart {
+		entries, err := source()
+		if err != nil {
+			return fmt.Errorf("read Owner journal: %w", err)
+		}
+		for _, entry := range entries {
+			renderedTerminal[entry.AttemptID] = true
+		}
+	}
 	render := func() error {
 		entries, err := source()
 		if err != nil {
@@ -134,12 +151,12 @@ func runMonitor(ctx context.Context, out io.Writer, source monitorEntrySource, c
 	}
 }
 
-func renderMonitorHeader(ctx context.Context, out io.Writer, chain monitorChainReader) {
+func renderMonitorHeader(ctx context.Context, out io.Writer, chain monitorChainReader, sinceStart bool) {
 	fmt.Fprintln(out, "┌─ AgentVault Owner monitor ─────────────────────────────────────────")
 	if balance, err := chain.VaultBalance(ctx); err != nil || balance == nil {
 		writeMonitorHeaderField(out, "vault balance", "UNAVAILABLE")
 	} else {
-		writeMonitorHeaderField(out, "vault balance", balance.String()+" atomic USDT0")
+		writeMonitorHeaderField(out, "vault balance", formatUSDT0(balance)+" USDT0")
 	}
 	if epoch, err := chain.PolicyEpoch(ctx); err != nil {
 		writeMonitorHeaderField(out, "policy epoch", "UNAVAILABLE")
@@ -156,7 +173,11 @@ func renderMonitorHeader(ctx context.Context, out io.Writer, chain monitorChainR
 	} else {
 		writeMonitorHeaderField(out, "active machine", machine.Hex()+" (current pin; historical rotation verification deferred)")
 	}
-	fmt.Fprintln(out, "│ retention: latest 256 local attempts")
+	if sinceStart {
+		fmt.Fprintln(out, "│ retention: session only — attempts observed after this run started")
+	} else {
+		fmt.Fprintln(out, "│ retention: latest 256 local attempts")
+	}
 	fmt.Fprintln(out, "│ policy acceptance: UNKNOWN — not retained by the demo monitor")
 	fmt.Fprintln(out, "└──────────────────────────────────────────────────────────────────")
 }
