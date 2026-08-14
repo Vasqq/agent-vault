@@ -289,12 +289,12 @@ This is a recorded Coston2 testnet run using simulated funds. It shows the settl
 
 ### Deployment
 
-**Coston2, chain ID 114** · Simulated testnet · Mock USDT0
+**Coston2**
 
 | Contract or machine | Address | Deployment transaction |
 |---|---|---|
 | SettlementUSDT0 | `0x9b9B04c0743F83DAedf48A537b62f6D6E8777Be8` | `0x723be7e9f3e5f7b9aff9e3abf8fd1972d40e0c06d9251dac4b455ac69bd0ff27` |
-| AgentVault (EIP-1271 payer) | `0x5A2eb4224224aBfF6D47f4369801e6f5fb828c1C` | `0x536b306a118adef08e0cf84942e468d45fd8d9aeae7d6c08be67e5d9e2554c86` |
+| AgentVault | `0x5A2eb4224224aBfF6D47f4369801e6f5fb828c1C` | `0x536b306a118adef08e0cf84942e468d45fd8d9aeae7d6c08be67e5d9e2554c86` |
 | X402Facilitator | `0xC7E53972de3334dD5eF56D4Ad054b6841C92DbD3` | `0x823a31d886c9f42df21e9b088ec2212b7052bf82438a21f32fd4a9fdb07cb05c` |
 | Registered FCC machine | `0x5000fbf0E824c19d3c99812007cDc5823dEB0510` | Registered to extension `65848` |
 
