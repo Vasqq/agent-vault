@@ -1,0 +1,15 @@
+# protected-tree baseline (pre-demo) for scripts/validate-demo.sh
+# trees that MUST stay byte-unchanged by presentation-only demo work:
+#   go/pkg/x402  contracts/  go/internal/extension
+8efa730ed2add2aa1326f11b9628babfa34aa97cfeb8f14b0d68834833d821f0  contracts/AgentVault.sol
+bbf8c75501b5cd5f4f6295c9086255d41b30a7d28b154633ecf549ce73f02868  contracts/InstructionSender.sol
+014bc2220e6ddb8efe582ecaa6698880dc3e4224ff3d81761ba477afabbdd445  contracts/interfaces/ITeeExtensionRegistry.sol
+01fab2056db982a2da40d70a67761c3db070e869d99e6c58d5057ee72a04685e  contracts/interfaces/ITeeMachineRegistry.sol
+9a010c4873ee28f7ba16d6e2dfc3679a4128283ca0a12556295b6486dfdac2eb  go/internal/extension/extension.go
+f61e21e40cefb5c0724176ba6e9ac799f12479317bf29604183dfc65ec8f1e21  go/internal/extension/fixture_e2e_test.go
+6e462e894eadf154c8d152d4408c1de88acc23bb8699d098798752dd7554555d  go/internal/extension/utils.go
+72cb9dcf51dfffb7bf61ce85e2b4592c12ff0a6de4b2689e943f9c4362ab04cf  go/internal/extension/vault.go
+872d21ffab0bdc573cfa90ecfa47fc711ac6e8c17ff6bb8c463391e79cb7942a  go/internal/extension/vault_test.go
+7ec0aeab4ab600010a0f0782b6581e1f5dcbc80d91092c9b4d6e1b79b9f6558b  go/pkg/x402/client.go
+0f933587c394d70ebefdb66af4fb36d5993c549528d930b6527e9545447db9d7  go/pkg/x402/client_test.go
+dedf371b10780f9a9d8c04520386babc9372b4db9bde58b2904c9e2fc1563b91  go/pkg/x402/vector_test.go

@@ -1,0 +1,38 @@
+{
+  "_comment": "API-07 fixture: 3 agent-built settle payloads (the 4th was declined by budget-window). Emitted by internal/extension TestFixtureE2E; consumed by test/AgentVaultX402Settle.t.sol.",
+  "chainId": 114,
+  "domainName": "Mock USDT0",
+  "domainVersion": "1",
+  "fundingAtomic": "1000000",
+  "machine": "0xF52B978d064A638e263ad7B397172E414c20BA84",
+  "payments": [
+    {
+      "nonce": "0x322a01a8532a8920d01f39eab48f1684ddd2216d05b379c4d91d437f67ab5dbb",
+      "v": 28,
+      "r": "0x06431f09eba97f6efae2d4ee94d54fed601ad9f978c2419ac1efc022568c838e",
+      "s": "0x42e799b14f757eb04701fcbc9825dbaa5915c9c14bc479a1baea6ac5ae868576",
+      "validAfter": "0",
+      "validBefore": "2000000300"
+    },
+    {
+      "nonce": "0x178e9646f6cedcb2cfd02b52a29805aa8507cc132b344e1386557b462ef3ba8a",
+      "v": 27,
+      "r": "0x772dc8723f82943c30c95af328f335c36fd3ca642f7a5874ce27136b41ea2580",
+      "s": "0x105f7af8bdef38f90ebda8f133e3ad575b4a6b533b473c44b0301386bf289db4",
+      "validAfter": "0",
+      "validBefore": "2000000300"
+    },
+    {
+      "nonce": "0xfa99d355dc02549c9422be5621fd2eeb549ad30e2e70e560eea6dedfef258555",
+      "v": 28,
+      "r": "0xa06dc32d9b04774a3a2116020f766ca2231d6b15bbddce0e97c759961058859b",
+      "s": "0x4fc195e38327f27f3fc108b2c9af35aa94a82dd193a0d73970a07cce64814dc5",
+      "validAfter": "0",
+      "validBefore": "2000000300"
+    }
+  ],
+  "to": "0x2222222222222222222222222222222222222222",
+  "value": "120000",
+  "vault": "0x9b6D1f3ff6D6f00Bb074E94738d5855defEcf0a1",
+  "verifyingContract": "0x420f9B89B7C65f1DeAe0Adb5f390904261165B71"
+}

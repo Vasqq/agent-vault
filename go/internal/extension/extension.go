@@ -3,12 +3,16 @@ package extension
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
 	"sync"
+	"time"
 
 	"sign-extension/internal/config"
+	"sign-extension/pkg/policy"
 	"sign-extension/pkg/types"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/instruction"
 	teetypes "github.com/flare-foundation/tee-node/pkg/types"
 	teeutils "github.com/flare-foundation/tee-node/pkg/utils"
@@ -29,13 +33,68 @@ type Extension struct {
 	signPort int
 
 	// privateKey is the secp256k1 private key delivered via UPDATE_KEY. May be nil
-	// before the first successful UPDATE_KEY instruction.
+	// before the first successful UPDATE_KEY instruction. It is used only by the
+	// base KEY ops; the VAULT authorization path never touches an imported key.
 	privateKey *secp256k1.PrivateKey
+
+	// vaultAddr and chainID are bound into every §3 PaymentAuthorization so the
+	// Vault's settle checks (auth.vault == address(this), auth.chainId ==
+	// block.chainid) pass. Sourced from config (VAULT_ADDRESS / CHAIN_ID).
+	vaultAddr common.Address
+	chainID   *big.Int
+
+	// ownerAddr, usdt0Addr, usdt0Decimals bind policy/request validation to the
+	// deployment: the loaded policy's ownerAddress must equal ownerAddr (ENC-04),
+	// every request's asset must equal usdt0Addr (§6.1), and usdt0Decimals drives
+	// the §6.2 USD conversion.
+	ownerAddr     common.Address
+	usdt0Addr     common.Address
+	usdt0Decimals int
+
+	// usdt0Name and usdt0Version are the settlement token's EIP-712 domain
+	// name/version (§3), bound into the domain separator used to hash the EIP-3009
+	// authorization the enclave signs. Sourced from config (USDT0_NAME/USDT0_VERSION).
+	usdt0Name    string
+	usdt0Version string
+
+	// quarantine is the ENC-10 startup window; startedAt is process start. While
+	// nowFn()-startedAt < quarantine, REQUEST_PAY is refused.
+	quarantine time.Duration
+	startedAt  time.Time
+
+	// nowFn is the clock read for quarantine + rolling windows, injectable so
+	// tests can pin it. (The §3 EIP-3009 nonce is now a deterministic context
+	// commitment — keccak256(requestId, resourceHash, policyEpoch) — so there is
+	// no random-nonce source to inject.)
+	nowFn func() time.Time
+
+	// Private, best-effort policy state (§5), guarded by mu. policy is nil until
+	// a SET_POLICY is accepted; lastEpoch is the last accepted SET_POLICY epoch
+	// (ENC-05); counters are the rolling budget/rate lists (ENC-15/16); consumed
+	// tracks Request IDs already used under the loaded epoch (ENC-21). All reset
+	// on each accepted policy (ENC-06).
+	policy    *policy.Policy
+	lastEpoch uint64
+	counters  *policy.Counters
+	consumed  map[[32]byte]bool
 }
 
-// --- DO NOT MODIFY: New(), actionHandler() are boilerplate.
 func New(extensionPort, signPort int) *Extension {
-	e := &Extension{signPort: signPort}
+	e := &Extension{
+		signPort:      signPort,
+		vaultAddr:     common.HexToAddress(config.VaultAddress),
+		chainID:       big.NewInt(config.ChainID),
+		ownerAddr:     common.HexToAddress(config.OwnerAddress),
+		usdt0Addr:     common.HexToAddress(config.USDT0Address),
+		usdt0Decimals: config.USDT0Decimals,
+		usdt0Name:     config.USDT0Name,
+		usdt0Version:  config.USDT0Version,
+		quarantine:    time.Duration(config.QuarantineSeconds) * time.Second,
+		startedAt:     time.Now(),
+		nowFn:         time.Now,
+		counters:      policy.NewCounters(),
+		consumed:      make(map[[32]byte]bool),
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /state", e.stateHandler)
@@ -86,56 +145,29 @@ func (e *Extension) processAction(action teetypes.Action) (int, []byte) {
 	}
 }
 
-// processVault routes VAULT instructions by OPCommand (currently POLICY_SIGN).
+// processVault routes VAULT instructions by OPCommand (§6.1). REQUEST_PAY builds
+// and machine-signs a §3 PaymentAuthorization; SET_POLICY is acknowledged (the
+// real 4-rule policy engine is a later slice — ENC-).
 func (e *Extension) processVault(action teetypes.Action, df *instruction.DataFixed) (int, []byte) {
 	switch {
-	case df.OPCommand == teeutils.ToHash(config.OPCommandPolicySign):
-		ar := e.processPolicySign(action, df)
+	case df.OPCommand == teeutils.ToHash(config.OPCommandRequestPay):
+		ar := e.processRequestPay(action, df)
+		b, _ := json.Marshal(ar)
+		return http.StatusOK, b
+
+	case df.OPCommand == teeutils.ToHash(config.OPCommandSetPolicy):
+		ar := e.processSetPolicy(action, df)
 		b, _ := json.Marshal(ar)
 		return http.StatusOK, b
 
 	default:
 		return http.StatusNotImplemented, []byte(fmt.Sprintf(
-			"unsupported op command: received %s, expected %s (%s)",
+			"unsupported op command: received %s, expected one of [%s (%s), %s (%s)]",
 			df.OPCommand.Hex(),
-			teeutils.ToHash(config.OPCommandPolicySign).Hex(), config.OPCommandPolicySign,
+			teeutils.ToHash(config.OPCommandRequestPay).Hex(), config.OPCommandRequestPay,
+			teeutils.ToHash(config.OPCommandSetPolicy).Hex(), config.OPCommandSetPolicy,
 		))
 	}
-}
-
-// processPolicySign evaluates a policy before signing: it mirrors processKeySign
-// but refuses messages shorter than 2 bytes. Refusal returns status 0 with a
-// "policy check failed" log so the caller can distinguish a policy refusal from
-// a generic error. (Zero-length messages are rejected by the Flare registry
-// before reaching the handler, so the minimum testable refusal is length < 2.)
-func (e *Extension) processPolicySign(action teetypes.Action, df *instruction.DataFixed) teetypes.ActionResult {
-	e.mu.RLock()
-	key := e.privateKey
-	e.mu.RUnlock()
-
-	if key == nil {
-		return buildResult(action, df, nil, 0, fmt.Errorf("no private key stored"))
-	}
-	if len(df.OriginalMessage) == 0 {
-		return buildResult(action, df, nil, 0, fmt.Errorf("originalMessage is empty"))
-	}
-
-	// Policy check: refuse to sign messages shorter than 2 bytes.
-	if len(df.OriginalMessage) < 2 {
-		return buildResult(action, df, nil, 0, fmt.Errorf("policy check failed: message too short"))
-	}
-
-	sig, err := signECDSA(key, df.OriginalMessage)
-	if err != nil {
-		return buildResult(action, df, nil, 0, fmt.Errorf("signing failed: %v", err))
-	}
-
-	encoded, err := abiEncodeTwo(df.OriginalMessage, sig)
-	if err != nil {
-		return buildResult(action, df, nil, 0, fmt.Errorf("ABI encoding failed: %v", err))
-	}
-
-	return buildResult(action, df, encoded, 1, nil)
 }
 
 // processKey routes KEY instructions by OPCommand (UPDATE or SIGN).

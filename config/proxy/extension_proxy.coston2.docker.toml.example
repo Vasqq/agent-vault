@@ -1,17 +1,21 @@
-# Docker-specific Coston2 proxy config. Service names instead of localhost.
+# Canonical static shared Coston2 testnet indexer configuration for the
+# AgentVault hackathon demo. These read-only testnet values are shared setup
+# configuration, not an Owner key, AgentVault Credential, reply key, or
+# Authorization. Copy this file to the non-.example path before preflight.
+# Docker service names are used instead of localhost.
 redis_port = "redis:6379"
 private_key_variable = "PROXY_PRIVATE_KEY"
-initial_signing_policy_offset = 2
+initial_signing_policy_offset = 0
 signing_policy_fetch_interval = "20s"
 
 chain_id = 114
 
 [db]
-host = "<indexer-db-host>"
+host = "34.38.42.208"
 port = 3306
-database = "<indexer-db-name>"
-username = "<indexer-db-user>"
-password = "<indexer-db-password>"
+database = "indexer"
+username = "hackathon_user_57"
+password = "q0El26Hs7Yq8qdN2lBdjGyc7"
 log_queries = false
 
 [addresses]

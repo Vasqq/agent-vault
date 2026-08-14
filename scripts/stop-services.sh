@@ -38,6 +38,8 @@ if [[ -f "$PROJECT_DIR/.env" ]]; then
     set +a
 fi
 
+unset DEPLOYMENT_PRIVATE_KEY PRIVATE_KEY AGENTVAULT_OWNER_KEY OWNER_PRIVATE_KEY
+
 # Chain precedence: an explicit --chain wins; otherwise use CHAIN from .env
 # (set by use-chain.sh); otherwise fall back to the LOCAL_MODE default below.
 CHAIN="${CHAIN_ARG:-${CHAIN:-}}"
@@ -74,6 +76,9 @@ else
     export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 
     log "Stopping Docker Compose services (chain: $CHAIN)..."
+    # Teardown never starts ext-proxy; this inert value only satisfies
+    # Compose interpolation for the existing service definition during down.
+    export PROXY_PRIVATE_KEY="${PROXY_PRIVATE_KEY:-0x0000000000000000000000000000000000000000000000000000000000000000}"
     docker compose "${COMPOSE_FILES[@]}" down
     log "Done."
 fi

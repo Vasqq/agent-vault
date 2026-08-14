@@ -8,7 +8,8 @@
 #   ./scripts/use-chain.sh --help
 #
 # Reads a template from the project root and copies it to .env:
-#   <chain>          → .env.<chain>          (deployed)
+#   <chain>          → .env.<chain>          (private local override), or
+#                      .env.<chain>.example  (safe tracked fallback)
 #   local <chain>    → .env.local.<chain>    (simulated TEE, ngrok proxy)
 # A trailing language sets the LANGUAGE= line.
 set -euo pipefail
@@ -112,12 +113,16 @@ if [[ "$LOCAL" == true ]]; then
     SRC="$PROJECT_DIR/.env.local.$CHAIN"
 else
     SRC="$PROJECT_DIR/.env.$CHAIN"
+    if [[ ! -f "$SRC" && -f "$SRC.example" ]]; then
+        SRC="$SRC.example"
+    fi
 fi
 DST="$PROJECT_DIR/.env"
 
 [[ -f "$SRC" ]] || { echo "no such file: $SRC" >&2; echo "run '$0 --list' to see available templates" >&2; exit 1; }
 
 cp "$SRC" "$DST"
+chmod 600 "$DST"
 echo "[use-chain] copied ${SRC##*/} → .env"
 
 if [[ -n "$LANGUAGE" ]]; then
@@ -126,6 +131,18 @@ if [[ -n "$LANGUAGE" ]]; then
         *) echo "unknown language: $LANGUAGE (valid: $LANGUAGES)" >&2; exit 1 ;;
     esac
     set_var LANGUAGE "$LANGUAGE" "$DST"
+fi
+
+if [[ "$LOCAL" == false && "$CHAIN" == "coston2" ]]; then
+    PROXY_TEMPLATE="$PROJECT_DIR/config/proxy/extension_proxy.coston2.docker.toml.example"
+    PROXY_ACTIVE="$PROJECT_DIR/config/proxy/extension_proxy.coston2.docker.toml"
+    if [[ -e "$PROXY_ACTIVE" ]]; then
+        echo "[use-chain] preserved existing config/proxy/extension_proxy.coston2.docker.toml"
+    else
+        [[ -f "$PROXY_TEMPLATE" ]] || { echo "no such file: $PROXY_TEMPLATE" >&2; exit 1; }
+        cp "$PROXY_TEMPLATE" "$PROXY_ACTIVE"
+        echo "[use-chain] created config/proxy/extension_proxy.coston2.docker.toml"
+    fi
 fi
 
 echo "[use-chain] mode=$([[ "$LOCAL" == true ]] && echo 'local (simulated TEE)' || echo 'deployed')"

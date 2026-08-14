@@ -16,6 +16,7 @@ import (
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+	"github.com/ethereum/go-ethereum/accounts/abi"
 
 	"golang.org/x/crypto/sha3"
 )
@@ -170,6 +171,80 @@ func abiEncodeTwo(a, b []byte) ([]byte, error) {
 	buf = append(buf, bPadded...)
 
 	return buf, nil
+}
+
+// requestPayArgs is the ABI schema of a §6.1 REQUEST_PAY message:
+// abi.encode(uint64 policyEpoch, bytes encRequest).
+func requestPayArgs() abi.Arguments {
+	uint64Ty, _ := abi.NewType("uint64", "", nil)
+	bytesTy, _ := abi.NewType("bytes", "", nil)
+	return abi.Arguments{{Type: uint64Ty}, {Type: bytesTy}}
+}
+
+// decodeRequestPayMessage unpacks the §6.1 REQUEST_PAY instruction message the
+// Vault stamped: abi.encode(uint64 policyEpoch, bytes encRequest).
+func decodeRequestPayMessage(message []byte) (uint64, []byte, error) {
+	vals, err := requestPayArgs().Unpack(message)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(vals) != 2 {
+		return 0, nil, fmt.Errorf("decoded %d fields, want (uint64, bytes)", len(vals))
+	}
+	epoch, ok := vals[0].(uint64)
+	if !ok {
+		return 0, nil, fmt.Errorf("field 0 is not uint64")
+	}
+	encRequest, ok := vals[1].([]byte)
+	if !ok {
+		return 0, nil, fmt.Errorf("field 1 is not bytes")
+	}
+	return epoch, encRequest, nil
+}
+
+// decodeSetPolicyMessage unpacks the §6.1 SET_POLICY instruction message the
+// Vault stamped: abi.encode(uint64 policyEpoch, bytes policyBlob). Same wire
+// shape as REQUEST_PAY.
+func decodeSetPolicyMessage(message []byte) (uint64, []byte, error) {
+	return decodeRequestPayMessage(message)
+}
+
+// abiEncodeUint64 packs a single uint64 as the §6.1 SET_POLICY success result
+// data: abi.encode(uint64 policyEpoch).
+func abiEncodeUint64(v uint64) ([]byte, error) {
+	uint64Ty, _ := abi.NewType("uint64", "", nil)
+	return abi.Arguments{{Type: uint64Ty}}.Pack(v)
+}
+
+// abiDecodeTwo is the inverse of abiEncodeTwo: it decodes ABI-encoded
+// (bytes, bytes). The Vault settle driver uses it to split the enclave's
+// ActionResult.Data into (authBytes, signature).
+func abiDecodeTwo(data []byte) ([]byte, []byte, error) {
+	if len(data) < 64 {
+		return nil, nil, fmt.Errorf("data too short for (bytes,bytes): %d bytes", len(data))
+	}
+	readBytes := func(offset uint64) ([]byte, error) {
+		if offset+32 > uint64(len(data)) {
+			return nil, fmt.Errorf("offset %d out of range", offset)
+		}
+		length := new(big.Int).SetBytes(data[offset : offset+32]).Uint64()
+		start := offset + 32
+		if start+length > uint64(len(data)) {
+			return nil, fmt.Errorf("length %d exceeds data at offset %d", length, offset)
+		}
+		return data[start : start+length], nil
+	}
+	offsetA := new(big.Int).SetBytes(data[0:32]).Uint64()
+	offsetB := new(big.Int).SetBytes(data[32:64]).Uint64()
+	a, err := readBytes(offsetA)
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := readBytes(offsetB)
+	if err != nil {
+		return nil, nil, err
+	}
+	return a, b, nil
 }
 
 func padToMultipleOf32(data []byte) []byte {
