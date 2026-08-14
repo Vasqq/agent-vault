@@ -1997,5 +1997,429 @@ $ git diff --stat -- contracts/ go/pkg/x402/ go/internal/extension/
 # no output from all four commands
 ```
 
+## Owner monitor legibility pass + SIMULATED disclosure relocation (2026-08-14)
+
+Spec: `docs/superpowers/specs/2026-08-14-owner-monitor-legibility-design.md`.
+Test-first, red-first (TDD skill): every new/rewritten assertion in
+`monitor_test.go`/`up_test.go`/`mcpconfig_test.go`/`prompts_test.go` was
+watched failing (missing symbols `truncateMonitorID`/`monitorDivider`/
+`monitorColor`/`ansiAmber` etc., or a banner-count assertion still pinned to
+the old value) before `monitorview.go`, the `monitor.go` render rewrite, and
+the `main.go`/`up.go` disclosure relocation were implemented.
+
+**Rendering.** `monitor.go`'s `renderMonitorHeader`/`renderMonitorRecord` now
+emit a bordered panel header (vault balance, policy epoch, pause, active
+machine, retention, policy acceptance — the last two kept verbatim:
+`policy acceptance: UNKNOWN` and `latest 256 local attempts`) and per-attempt
+labeled blocks via a new `writeMonitorBlock` helper (`monitorview.go`):
+status glyph + label, full `attempt_id`/`instruction_id` each on their own
+line (truncation is additive eye-sugar only — `truncateMonitorID`), labeled
+detail lines, and a trailing `monitorDivider`. Verify-before-decrypt
+ordering (ONB-16), journal I/O, chain reads, and the append-only poll loop
+in `runMonitor` are byte-identical to before this task.
+
+**Color.** `monitorColor` (package-level, mirrors `output.go`'s `jsonOutput`)
+is set once in `runMonitorCmd` from `monitorColorEnabled` — real `*os.File`
++ `term.IsTerminal` + `NO_COLOR` unset. DECLINED renders red, AUTHORIZED
+renders **amber, never green** (an authorized result is not proof of
+payment), VERIFIED (envelope) is muted green, everything else is dim. Tests
+run with a `bytes.Buffer` (`monitorColor` defaults false) for deterministic
+substring assertions; `TestMonitor_AuthorizedIsAmberNotGreen` forces
+`monitorColor = true` to prove the status token itself is amber, not green,
+and never emits `PAID`.
+
+**Disclosure relocation (ONB-12, amended).** Removed `main.go`'s
+`PersistentPreRunE` (previously printed `simulatedBanner` to stderr before
+every subcommand). `up.go`'s `runUpCmd` now prints the full
+`simulatedBanner` explicitly and unconditionally as its first line (before
+preflight, before `--check`, before any failure path) — the spec's
+"up trap": since `up` inherited the disclosure from the now-deleted global
+hook, it had to gain its own explicit print or lose the disclosure entirely.
+The help template (`main.go`'s `root.SetHelpTemplate`) is untouched. README
+disclosure (line 3) is untouched.
+
+Test command + full pass output:
+
+```text
+$ cd go/tools && go test ./cmd/agentvault/ -run 'TestMonitor|TestCommandTree_HasMonitor|TestBanner|TestUp_|TestRunMCPConfigCmd_EndToEnd|TestPrompts' -v
+--- PASS: TestMonitor_HeaderOmitsSimulatedButKeepsMonitorContext
+--- PASS: TestMonitor_DeclineShowsSameAttemptAndVerifiedDetail
+--- PASS: TestMonitor_DeclinedGoldenBlock
+--- PASS: TestMonitor_FullIDsAlwaysPresentEvenTruncatedForDisplay
+--- PASS: TestMonitor_DividerBetweenRecords
+--- PASS: TestMonitor_VerifiesBeforeDecrypt
+--- PASS: TestMonitor_WrongEnvelopeDoesNotDecrypt
+--- PASS: TestMonitor_WrongInstructionIDDoesNotDecrypt
+--- PASS: TestMonitor_CurrentMachineMismatchDoesNotDecrypt
+--- PASS: TestMonitor_ZeroOrUnavailableMachineDoesNotDecrypt
+--- PASS: TestMonitor_CorruptRecordIsUnavailableAndOthersContinue
+--- PASS: TestMonitor_VerifiedButUndecryptableShowsNoPartialDetail
+--- PASS: TestMonitor_DefaultDecryptUsesOwnerMonitorKey
+--- PASS: TestMonitor_AuthorizedDoesNotClaimPaid
+--- PASS: TestMonitor_AuthorizedIsAmberNotGreen
+--- PASS: TestMonitor_RendersRetainedRecordsThenFollows
+--- PASS: TestCommandTree_HasMonitor
+--- PASS: TestBanner_Present (all --help surfaces)
+--- PASS: TestBanner_PresentOnHelpCommandRoutes
+--- PASS: TestPrompts_* (5 tests, incl. runtime-banner-absent assertion)
+--- PASS: TestUp_* (18 tests, incl. new TestUp_BannerAlwaysPrintedOnRuntime)
+--- PASS: TestRunMCPConfigCmd_EndToEnd (runtime-banner-absent assertion)
+PASS
+ok  	sign-extension/tools/cmd/agentvault	0.532s
+
+$ go vet ./...
+(clean, no output)
+
+$ go test ./cmd/agentvault/... -count=1
+FAIL — same 4 pre-existing README-doc failures as this task's baseline
+(TestREADME_OnboardingClaimsMatchCommands, TestREADME_OwnerAndAgentLifecycle,
+TestREADME_NoOwnerKeyExportOrSourceInstruction,
+TestREADMEAndAuthority_HealthDoesNotClaimPolicyAcceptance) — unrelated
+in-flight README work already dirty in the tree before this task started;
+zero new regressions.
+
+$ git diff --stat -- contracts/ go/pkg/x402/ go/internal/extension/
+# no output — frozen spine untouched
+```
+
+Real-TTY visual smoke (captured via `script`, running the compiled test
+binary directly so `os.Stdout` is the real pty fd — `go test`'s own stdout
+plumbing is a pipe, not a passthrough, so `go test -v` alone under-reports
+`term.IsTerminal`): header panel, a red `DECLINED` block, and an amber
+`AUTHORIZED` block, both with a muted-green `VERIFIED` envelope sub-label
+and no `PAID` anywhere —
+
+```text
+┌─ AgentVault Owner monitor ─────────────────────────────────────────
+│ vault balance:  4200000 atomic USDT0
+│ policy epoch:   7
+│ pause:          false
+│ active machine: 0x91B2bD10A006dB2178cc25C7C28A6486B59E4231 (current pin; historical rotation verification deferred)
+│ retention: latest 256 local attempts
+│ policy acceptance: UNKNOWN — not retained by the demo monitor
+└──────────────────────────────────────────────────────────────────
+[red]●[/red] [red]DECLINED[/red]  attempt 001122334455…
+    attempt_id:     00112233445566778899aabbccddeeff
+    instruction_id: 0x0000000000000000000000000000000000000000000000000000000000001234
+    envelope: [green]VERIFIED[/green] signer=0x91B2...E4231 current_machine=0x91B2...E4231
+    observed_at: 0001-01-01T00:00:00Z
+    rule fired: max_per_payment
+    amount: usd=1.25 payTo=0x000000000000000000000000000000000000bEEF
+    timestamp: 1786528800
+────────────────────────────────────────────────────────────────────
+[amber]●[/amber] [amber]AUTHORIZED[/amber]  attempt ffeeddccbbaa…
+    attempt_id:     ffeeddccbbaa99887766554433221100
+    instruction_id: 0x0000000000000000000000000000000000000000000000000000000000005678
+    envelope: [green]VERIFIED[/green] signer=0x91B2...E4231 current_machine=0x91B2...E4231
+    settlement=UNVERIFIED — authorization is not proof of payment
+────────────────────────────────────────────────────────────────────
+```
+
+(ANSI color tags bracketed above for readability; the actual captured output
+carries real `\x1b[31m`/`\x1b[33m`/`\x1b[32m`/`\x1b[0m` escapes.) The smoke
+harness (`zzvisualsmoke_test.go`) was a temporary, un-committed scratch test
+— deleted after capture, not part of the deliverable.
+
+`agentvault up` / `--help` / disclosure confirmation:
+
+```text
+$ AGENTVAULT_TEST_HELPER=up-banner-empty-path PATH=<empty> HOME=<temp> ./agentvault.test up --check
+SIMULATED demo on Coston2 testnet — confidentiality and hardware attestation are simulated; ...
+agentvault up: prerequisites NOT met
+...
+```
+
+`agentvault up`, every `--help` surface, and README line 3 all print the
+full disclosure; `agentvault mcp-config` / `agentvault prompts` runtime
+output (both asserted in tests) print it zero times.
+
+ONB-12 diff (`docs/REQUIREMENTS.md`):
+
+```diff
+-**ONB-12** *(ubiquitous)* Every `agentvault` command and the getting-started doc shall lead with the SIMULATED + testnet disclosure and shall make no claim of REAL confidentiality or hardware attestation. [D — §14 banned claims] — Trace: 7.7; DM-01/02
++**ONB-12** *(ubiquitous, amended 2026-08-14)* `agentvault up`, the getting-started doc, and every command's `--help` shall lead with the SIMULATED + testnet disclosure and shall make no claim of REAL confidentiality or hardware attestation; other subcommands' runtime output need not repeat it. [D — §14 banned claims] — Trace: 7.7; DM-01/02
+```
+
+DM-02 unchanged (per spec §4 — it never claimed "every command").
+
+**Limitations.** The header panel's box-drawing/alignment is fixed-width
+ASCII/UTF-8, not terminal-width-responsive — acceptable for a demo MVP per
+spec §3 ("no ASCII-fallback needed for the demo"). Color detection only
+recognizes a real `*os.File` on `cmd.OutOrStdout()`; a wrapped/piped writer
+(e.g. through `tee`) is treated as non-TTY, which is the conservative
+(color-off) default. This work is monitor/main/up-only within
+`go/tools/cmd/agentvault/`; `contracts/`, `go/pkg/x402/`, and
+`go/internal/extension/` have an empty diff — confirmed above.
+
 This work is ONB-only. `contracts/`, `go/pkg/x402/`, and
 `go/internal/extension/` have an empty diff. No push was performed.
+
+## Owner monitor legibility — Follow-up v2: suppress transient/redundant rows (2026-08-14)
+
+Spec: `docs/superpowers/specs/2026-08-14-owner-monitor-legibility-design.md` §6b.
+Test-first, red-first (TDD skill): `renderMonitorRecord`'s signature changed
+from `func(...)` to `func(...) bool` — the new tests
+(`TestRenderMonitorRecord_PendingHeldNotRendered`,
+`TestRenderMonitorRecord_TerminalMissingResponseStillRendersUnavailable`,
+`TestRunMonitor_HoldsPendingUntilTerminalThenRendersOnce`) were added first
+and confirmed red via `go vet` (`(no value) used as value` — the compile
+failure proved the tests were exercising code that didn't exist yet), then
+`monitor.go` was changed to green them.
+
+**PRIMARY fix.** `renderMonitorRecord` now returns `bool` — whether it
+rendered a terminal (final) block:
+- `record.State != ownerjournal.StateTerminal` → returns `false` and writes
+  **nothing** (previously wrote a gray `UNAVAILABLE … (state=PENDING)`
+  block). A still-in-flight attempt is held silently until it resolves.
+- Corrupt/missing (`entry.Err != nil || entry.Record == nil`) and
+  terminal-but-missing-`ActionResponse` records still render `UNAVAILABLE`
+  immediately and return `true` — they can never resolve further, so
+  holding them would drop them permanently rather than defer them (this
+  edge case wasn't explicitly in the spec's failure mode but falls out of
+  the same "terminal" reasoning; guarded by its own test above).
+- Every terminal outcome (`AUTHORIZED`/`DECLINED`/`UNVERIFIED`) is
+  unchanged and still returns `true`.
+
+`runMonitor`'s loop replaced the old `seen map[string]string` fingerprint
+dedup (which re-rendered an attempt whenever its journal fingerprint changed
+— exactly the PENDING→terminal transition bug) with a `renderedTerminal
+map[string]bool` keyed by `attempt_id`, set only when `renderMonitorRecord`
+reports `true`. `monitorEntryFingerprint` (now unused) was deleted rather
+than left as dead code. Verify-before-decrypt ordering, journal I/O, chain
+reads, and the append-only nature of the poll loop are untouched.
+
+Test command + full pass output:
+
+```text
+$ cd go/tools && go test ./cmd/agentvault/ -run 'TestMonitor|TestCommandTree_HasMonitor|TestOwnerKeyLoader|TestRenderMonitorRecord|TestRunMonitor' -v -count=1
+--- PASS: TestCommandTree_HasMonitor
+--- PASS: TestMonitor_HeaderOmitsSimulatedButKeepsMonitorContext
+--- PASS: TestMonitor_DeclineShowsSameAttemptAndVerifiedDetail
+--- PASS: TestMonitor_DeclinedGoldenBlock
+--- PASS: TestMonitor_FullIDsAlwaysPresentEvenTruncatedForDisplay
+--- PASS: TestMonitor_DividerBetweenRecords
+--- PASS: TestMonitor_VerifiesBeforeDecrypt
+--- PASS: TestMonitor_WrongEnvelopeDoesNotDecrypt
+--- PASS: TestMonitor_WrongInstructionIDDoesNotDecrypt
+--- PASS: TestMonitor_CurrentMachineMismatchDoesNotDecrypt
+--- PASS: TestMonitor_ZeroOrUnavailableMachineDoesNotDecrypt (zero, unavailable)
+--- PASS: TestMonitor_CorruptRecordIsUnavailableAndOthersContinue
+--- PASS: TestMonitor_VerifiedButUndecryptableShowsNoPartialDetail
+--- PASS: TestMonitor_DefaultDecryptUsesOwnerMonitorKey
+--- PASS: TestMonitor_AuthorizedDoesNotClaimPaid
+--- PASS: TestMonitor_AuthorizedIsAmberNotGreen
+--- PASS: TestRenderMonitorRecord_PendingHeldNotRendered
+--- PASS: TestRenderMonitorRecord_TerminalMissingResponseStillRendersUnavailable
+--- PASS: TestRunMonitor_HoldsPendingUntilTerminalThenRendersOnce
+--- PASS: TestMonitor_RendersRetainedRecordsThenFollows
+--- PASS: TestOwnerKeyLoaderIgnoresAmbientEnvironment
+PASS
+ok  	sign-extension/tools/cmd/agentvault	0.243s
+
+$ go vet ./...
+(clean, no output)
+
+$ git diff --stat -- contracts/ go/pkg/x402/ go/internal/extension/
+# no output — frozen spine untouched
+```
+
+**Deterministic single-render proof (in place of a live re-run).** This
+chat had no running enclave/Coston2 rule-lab session to capture a live
+side-by-side Owner/Agent terminal render against. Rather than fabricate
+one, `TestRunMonitor_HoldsPendingUntilTerminalThenRendersOnce` reproduces
+the exact reported bug mechanically: the same `attempt_id` is served first
+as `StatePending` (no `ActionResponse`) on poll 1, then as its
+`StateTerminal`/`StatusDeclined` outcome on poll 2 — asserting zero
+`state=PENDING` output, the `DECLINED` block present, and `monitorDivider`
+counted exactly once (one rendered block for the one attempt). This is the
+same transition the live monitor makes when an attempt moves from in-flight
+to resolved; a live capture should be taken on the next rule-lab run to
+confirm end-to-end, but the code path locking the row-for-row contract is
+proven here.
+
+ONB-16 diff (`docs/REQUIREMENTS.md`):
+
+```diff
+ For the demo MVP, a retained response from before `activeMachine` rotation shall remain `UNVERIFIED` rather than reconstructing machine history.
++The monitor shall hold a non-terminal (in-flight) journal record and render it only once it reaches a terminal outcome — it shall not render an interim in-flight block — while a corrupt or missing record shall still render `UNAVAILABLE` immediately, since it cannot resolve further.
+ The monitor shall not call this detail model reasoning and shall not treat FCC authorization as verified settlement. [D] — Trace: 2.3; 7.5; ENC-17/18; DASH-14
+```
+
+DM-02 unaffected (per spec §6b).
+
+**SECONDARY (journal scoping) — DEFERRED, escalating rather than guessing.**
+Investigated: the Owner journal path is not vault-scoped. The monitor reads
+a fixed `~/.agentvault/events` (`monitor.go`'s `runMonitorCmd`), and the
+gateway writer's directory comes from the `AGENTVAULT_JOURNAL_DIR`
+environment variable, which `scripts/agentvault-up.sh:519` defaults to that
+same fixed `$HOME/.agentvault/events` regardless of which vault is
+deployed. Making this vault-scoped (e.g. namespacing by `inst.Vault`) means
+changing the **writer's** directory contract — `agentvault-gateway`'s
+`journalDir := requireEnv("AGENTVAULT_JOURNAL_DIR")` and the shell script
+that sets that env var before launching the gateway — not just the
+monitor's read path. Per the spec's explicit escalation instruction
+("Escalate rather than guess if journal scoping touches the writer/spine"),
+this is deferred rather than attempted as a "small" change in this pass:
+it's a cross-process contract change (gateway env var + up-script + monitor
+read path), not a monitor-local fix, and redefining it inline risks a
+silent behavior change to a running deployment's journal location.
+**Doc note (in place of a code fix):** a fresh AgentVault instance — a new
+`~/.agentvault` home or a machine that has never run a prior deployment —
+will not show cross-machine `UNVERIFIED … does not match current active
+machine` rows, since there is no stale journal to inherit; a re-deploy onto
+a machine that previously ran a different vault instance will still show
+them until journal scoping is implemented as its own scoped task. The
+ONB-16 `UNVERIFIED` label itself was not touched or hidden as a shortcut.
+
+## Owner monitor — human balance + `--since-start` (2026-08-14)
+
+Two presentation refinements, test-first (TDD skill), building on §6b.
+
+**Change 1 — human-readable vault balance.** `renderMonitorHeader`'s
+`vault balance` field now uses `formatUSDT0(balance)+" USDT0"` (the same
+six-decimal renderer `fund` already uses) instead of `balance.String()+"
+atomic USDT0"`. The `UNAVAILABLE` chain-read-failure path is untouched — it
+never calls `formatUSDT0`, guarded by its own new test.
+`TestMonitor_HeaderOmitsSimulatedButKeepsMonitorContext`'s balance assertion
+was rewritten from the raw atomic literal (`"4200000"`) to
+`formatUSDT0(big.NewInt(4200000))+" USDT0"` (`"4.20 USDT0"`), plus a
+negative assertion that `"atomic USDT0"` no longer appears anywhere in the
+header.
+
+**Change 2 — `--since-start` flag.** `newMonitorCmd` gained
+`cmd.Flags().Bool("since-start", false, …)` (cobra pattern matches
+`up.go`'s `--check`/`--reuse`). `runMonitorCmd` reads it and threads it into
+`runMonitor`, which gained a `sinceStart bool` parameter (before
+`pollInterval`). When `sinceStart` is true, `runMonitor` does one extra
+`source()` read before entering the render loop and marks every attempt_id
+already present as permanently rendered in the same `renderedTerminal` map
+the §6b terminal-dedup already used — composing cleanly with, not
+duplicating, that logic. Because the journal is append-only, those
+attempt_ids stay in every later `source()` read, but the map already marks
+them done, so they never render even once they resolve to a terminal
+outcome. `renderMonitorHeader` also gained the `sinceStart` parameter: the
+retention line switches from `"latest 256 local attempts"` to `"session
+only — attempts observed after this run started"` — never both, and the
+flag defaults to `false` so unflagged behavior (retained-then-follow) is
+unchanged, locked by the existing `TestMonitor_RendersRetainedRecordsThenFollows`
+staying green with an explicit `false` argument added.
+
+Red-first: adding the `sinceStart`/`bool` parameters to
+`renderMonitorHeader`/`runMonitor` broke every existing call site at
+compile time first (`go vet` failure: "too many arguments in call to
+renderMonitorHeader") before `monitor.go` was changed to match the new
+tests' calling convention.
+
+New tests: `TestMonitor_HeaderUnavailableBalanceUnaffectedByHumanFormat`,
+`TestMonitor_HeaderSinceStartShowsSessionOnlyRetention`,
+`TestMonitorCmd_HasSinceStartFlag` (flag exists, default `false`, usage
+mentions "backlog"), `TestRunMonitor_SinceStartSkipsBacklogRendersOnlyNewAttempts`
+(seeds a backlog attempt present from startup + a new attempt appearing on
+a later poll; asserts the backlog attempt never renders, the new one does,
+and exactly one block total).
+
+Test command + full pass output:
+
+```text
+$ cd go/tools && go test ./cmd/agentvault/ -run 'TestMonitor|TestCommandTree_HasMonitor|TestOwnerKeyLoader|TestRenderMonitorRecord|TestRunMonitor' -v -count=1
+--- PASS: TestCommandTree_HasMonitor
+--- PASS: TestMonitor_HeaderOmitsSimulatedButKeepsMonitorContext
+--- PASS: TestMonitor_HeaderUnavailableBalanceUnaffectedByHumanFormat
+--- PASS: TestMonitor_HeaderSinceStartShowsSessionOnlyRetention
+--- PASS: TestMonitorCmd_HasSinceStartFlag
+--- PASS: TestMonitor_DeclineShowsSameAttemptAndVerifiedDetail
+--- PASS: TestMonitor_DeclinedGoldenBlock
+--- PASS: TestMonitor_FullIDsAlwaysPresentEvenTruncatedForDisplay
+--- PASS: TestMonitor_DividerBetweenRecords
+--- PASS: TestMonitor_VerifiesBeforeDecrypt
+--- PASS: TestMonitor_WrongEnvelopeDoesNotDecrypt
+--- PASS: TestMonitor_WrongInstructionIDDoesNotDecrypt
+--- PASS: TestMonitor_CurrentMachineMismatchDoesNotDecrypt
+--- PASS: TestMonitor_ZeroOrUnavailableMachineDoesNotDecrypt (zero, unavailable)
+--- PASS: TestMonitor_CorruptRecordIsUnavailableAndOthersContinue
+--- PASS: TestMonitor_VerifiedButUndecryptableShowsNoPartialDetail
+--- PASS: TestMonitor_DefaultDecryptUsesOwnerMonitorKey
+--- PASS: TestMonitor_AuthorizedDoesNotClaimPaid
+--- PASS: TestMonitor_AuthorizedIsAmberNotGreen
+--- PASS: TestRenderMonitorRecord_PendingHeldNotRendered
+--- PASS: TestRenderMonitorRecord_TerminalMissingResponseStillRendersUnavailable
+--- PASS: TestRunMonitor_HoldsPendingUntilTerminalThenRendersOnce
+--- PASS: TestMonitor_RendersRetainedRecordsThenFollows
+--- PASS: TestRunMonitor_SinceStartSkipsBacklogRendersOnlyNewAttempts
+--- PASS: TestOwnerKeyLoaderIgnoresAmbientEnvironment
+PASS
+ok  	sign-extension/tools/cmd/agentvault	0.386s
+
+$ go vet ./...
+(clean, no output)
+
+$ go test ./... -count=1
+FAIL — same 5 pre-existing README-doc failures as this task's baseline
+(TestREADME_OnboardingClaimsMatchCommands, TestREADME_OwnerAndAgentLifecycle,
+TestREADME_NoOwnerKeyExportOrSourceInstruction,
+TestREADME_ConnectedTwoTerminalJudgeStory,
+TestREADMEAndAuthority_HealthDoesNotClaimPolicyAcceptance) — unrelated
+in-flight README work already dirty in the tree before this task started;
+zero new regressions.
+
+$ git diff --stat -- contracts/ go/pkg/x402/ go/internal/extension/
+# no output — frozen spine untouched
+```
+
+Captured renders (`renderMonitorHeader` called directly against a fake
+chain reader with `balance: big.NewInt(1000000)`, `epoch: 7`, via a
+temporary scratch test deleted after capture — not part of the deliverable):
+
+```text
+--- header, sinceStart=false ---
+┌─ AgentVault Owner monitor ─────────────────────────────────────────
+│ vault balance:  1.00 USDT0
+│ policy epoch:   7
+│ pause:          false
+│ active machine: 0x91B2bD10A006dB2178cc25C7C28A6486B59E4231 (current pin; historical rotation verification deferred)
+│ retention: latest 256 local attempts
+│ policy acceptance: UNKNOWN — not retained by the demo monitor
+└──────────────────────────────────────────────────────────────────
+--- header, sinceStart=true ---
+┌─ AgentVault Owner monitor ─────────────────────────────────────────
+│ vault balance:  1.00 USDT0
+│ policy epoch:   7
+│ pause:          false
+│ active machine: 0x91B2bD10A006dB2178cc25C7C28A6486B59E4231 (current pin; historical rotation verification deferred)
+│ retention: session only — attempts observed after this run started
+│ policy acceptance: UNKNOWN — not retained by the demo monitor
+└──────────────────────────────────────────────────────────────────
+```
+
+`agentvault monitor --help`:
+
+```text
+$ agentvault monitor --help
+SIMULATED demo on Coston2 testnet — confidentiality and hardware attestation are simulated; a compromised host could forge up to the deposited balance. The Vault checks, replay/window, pause, and Owner exit hold in both modes.
+
+Watch verified Owner-only payment outcomes.
+
+Usage:
+  agentvault monitor [flags]
+
+Flags:
+  -h, --help          help for monitor
+      --since-start   render only attempts observed after this monitor run starts, skipping the retained backlog
+
+Global Flags:
+      --json   emit machine-readable JSON instead of human-readable text
+```
+
+**Limitations.** Both changes are `go/tools/cmd/agentvault/monitor.go` +
+`monitor_test.go` only (`monitorview.go`, `main.go` untouched — the flag is
+defined directly in `newMonitorCmd`, matching the existing
+`up.go`/`owner.go`/`mcpconfig.go` per-command flag pattern rather than a
+`main.go` persistent flag, since it's monitor-specific). `--since-start`
+costs one extra `source()` call at startup versus the default path; this is
+a local journal read (not a chain/network call) and is the same cost model
+the retained-then-follow path already pays on its first `render()` call.
+No live rule-lab capture was taken in this chat (no running enclave/Coston2
+session available); the `renderMonitorHeader` captures above are the real
+render function against a fake chain reader, and
+`TestRunMonitor_SinceStartSkipsBacklogRendersOnlyNewAttempts` exercises the
+full `runMonitor` poll-loop path end-to-end at the unit level.
