@@ -2,8 +2,9 @@
   <img src="assets/images/agentvault-wordmark.png" alt="AgentVault" width="472">
 </p>
 
-# AgentVault gives an AI coding agent a spending budget, not a private key.
+# The authority layer between AI agents and your money.
 
+> **Demo video:** [Watch the live walkthrough](https://youtu.be/BUQQIvgCKFQ)
 The Owner deposits USDT0 into their own `AgentVault` contract and sets a private policy with four rules:
 
 - maximum payment: the largest amount any single request may spend
@@ -15,13 +16,13 @@ When the Agent needs to pay, it uses a revocable Credential instead of a private
 
 The `agentvault` CLI ties this together. It deploys the contracts and starts the enclave, Gateway, and reference x402 integration as your own instance.
 
+Built for developers and small teams who want their agents to pay for data, APIs, and tools without taking on the risk of handing an AI a private key.
+
 ## Why it matters
 
 AgentVault keeps the Agent blind to policy details. If prompt injection or a bug drives bad behavior, the Agent cannot inspect the limits and adapt around them. It learns only whether each payment succeeded or was declined. The Owner can pause spending or withdraw the remaining funds at any time, even if the enclave and Gateway are offline.
 
 AgentVault uses the standard x402 `exact` payment flow with EIP-3009 on Coston2. Flare Confidential Compute checks the private policy and uses the registered machine to sign approved payments. This demo runs in **SIMULATED** mode, so the host can see secrets and the hardware attestation is not real.
-
-For more info, [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) explains the full trust model.
 
 ## Built during the hackathon
 
@@ -32,7 +33,9 @@ For more info, [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) explains the full 
 
 ## Why Flare
 
-Flare Confidential Compute is the enforcement point, not a decorative integration. A registered FCC machine evaluates the Owner's private policy and signs only approved payment authorizations. The AgentVault contract then independently verifies that machine as an EIP-1271 signer before standard x402 / EIP-3009 settlement on Coston2. The Owner can still pause spending or withdraw funds on-chain without relying on the Gateway or enclave.
+AgentVault depends on Flare Confidential Compute to sit between the Agent and the Owner's funds. The Owner's rules are checked there, and the registered FCC machine approves a payment only when it follows them. The Agent never sees those rules or receives a private key.
+
+The Vault checks that FCC approval on Coston2 before it pays. The Owner can still pause spending or withdraw funds directly on-chain. Without FCC, there is no separate authority layer that can keep the Agent autonomous without handing it control of the money.
 
 ## Prerequisites
 
@@ -49,7 +52,7 @@ Install each tool below before cloning AgentVault. The repository does not insta
 - [Codex CLI](https://learn.chatgpt.com/docs/codex/cli): connects the coding agent
 - [Claude Code](https://code.claude.com/docs/en/quickstart): connects the coding agent
 
-Have a Coston2 Owner wallet ready. It needs C2FLR for gas; AgentVault mints the simulated test USDT0 later. Quickstart step 2 shows how to configure and fund the wallet.
+Have a Coston2 Owner wallet ready. It needs C2FLR for gas; AgentVault mints the test USDT0 later. Quickstart step 2 shows how to configure and fund the wallet.
 
 ## Quickstart
 
@@ -78,7 +81,7 @@ Why: `setup.sh` composes the existing `./scripts/setup-contract-toolchain.sh`, `
 ./scripts/use-chain.sh coston2 go
 ```
 
-This creates the root `.env`
+This creates the root `.env` and configures Coston2 for AgentVault.
 
 1. Open the new `.env` file in the repository root.
 2. Find the empty `DEPLOYMENT_PRIVATE_KEY=` field.
@@ -136,7 +139,7 @@ Why: this deposits 1.00 test USDT0 into AgentVault.
 agentvault credential mint
 ```
 
-The command prints two lines. Copy the value after each colon into a temporary file:
+The command prints two values. Save them somewhere secure:
 
 - `Credential`: 64 lowercase hex characters with no `0x` prefix. Paste it into the Agent launcher's hidden prompt in step 9.
 - `Policy digest`: `0x` followed by 64 lowercase hex characters. Paste it into `--credential-digest` in step 7 and again in the Phase B policy update.
@@ -194,11 +197,11 @@ For Claude:
 agentvault agent start --client claude
 ```
 
-The launcher configures MCP, then opens a hidden prompt. Paste the Credential you minted and saved in step 6, not the policy digest. The launcher starts your chosen client with a scrubbed allowlisted environment. Leave Terminal 2 open after the coding agent starts.
+The launcher configures MCP, then opens a hidden prompt. Paste the Credential you minted and saved in step 6, not the policy digest. Leave Terminal 2 open after the coding agent starts.
 
 ### 10. Trip all four rules
 
-Keep both terminals open side by side. Paste each task into **Terminal 2 (Agent)**, one at a time, in this exact order. Watch **Terminal 1 (Owner)** for the matching result. The Agent sees only a task, public URL, and flat result. A decline exposes the same public `attempt_id` in both terminals; only the Owner sees the verified private reason.
+Keep both terminals open side by side. Paste each task prompt into **Terminal 2 (Agent)**, one at a time, in this exact order. Watch **Terminal 1 (Owner)** for the matching result. The Agent sees only its task and whether it succeeded or was declined. Both terminals show the same public `attempt_id`, but only the Owner monitor shows why a payment was declined.
 
 **Phase A policy** (`max 0.15`, `budget 0.35`, `seconds 3600`, `rate 4`).
 
@@ -218,7 +221,7 @@ Check the data feed at http://localhost:3402/api/premium-data. Make four fetch a
 
 **Expected result:** Each fetch costs 0.10 USDT0. The first three payments go through; the fourth would take total spend to 0.40 USDT0, above the 0.35 USDT0 budget. The Agent sees a decline, while the Owner monitor shows the budget-window reason.
 
-Now change only the budget to 0.50. Leave Terminal 2 open. Press Ctrl-C in the Owner terminal (Terminal 1) to stop `agentvault monitor`, then run this policy update. When the update is accepted, the counters reset.
+To test the remaining rules on their own, change only the budget. Press Ctrl-C in the Owner terminal (Terminal 1) to stop `agentvault monitor`, then run this policy update. When the update is accepted, the counters reset.
 
 ```bash
 agentvault policy set \
@@ -235,8 +238,6 @@ Restart only the Owner monitor in Terminal 1:
 ```bash
 agentvault monitor
 ```
-
-The second Vendor from step 8 is still running. Do not run the Vendor command again.
 
 **Phase B policy** (`max 0.15`, `budget 0.50`, `seconds 3600`, `rate 4`).
 
@@ -256,10 +257,6 @@ Pull the data feed at http://localhost:3402/api/premium-data. Make five fetch at
 
 **Expected result:** With the new 0.50 USDT0 budget, the first four 0.10 USDT0 payments are allowed. The fifth request is declined because the policy allows only four requests in the one-hour window.
 
-`agentvault prompts` prints the same live prompts if you change the default ports. When finished, return to **Terminal 1**, press Ctrl-C to stop the monitor, and run `./scripts/agentvault-vendors.sh --stop`. You can restart `agentvault monitor` to review the final results; its mode-`0600` journal persists across the restart.
-
-The Owner journal retains only the latest 256 attempts as ciphertext. The monitor performs verification before decryption: it checks the FCC envelope, instruction ID, and current `activeMachine`. Failed verification renders `UNVERIFIED`, never guessed policy detail. Mode `0600` is not a sandbox from another process running as the same OS user. For successful requests, `AUTHORIZED` is not `PAID`.
-
 ### Owner controls
 
 ```bash
@@ -278,20 +275,8 @@ agentvault withdraw    # pulls the Vault's full live balance back to you; pass a
 | Symptom | Fix |
 |---|---|
 | `agentvault doctor` reports zero Vault balance | Run `agentvault fund <amount>`; amounts use atomic USDT0 units, so `1000000` is 1.00. |
-| `up --check` cannot use the tunnel | Confirm ngrok is installed and connected to your free account. If authentication is missing, run `ngrok config add-authtoken <your-token>`, then rerun the check. |
-| The tunnel URL changed | Run `agentvault up --reuse`. If reuse state is invalid or stale, `up` performs a fresh deployment and reports `reused=false`. |
-| `forge` or `cast` rejects `coston2` | This repository's `.env` sets `CHAIN=coston2`, which Foundry may load as a chain alias. Move `.env` aside for hand-run Foundry commands, or use the CLI. |
 | `DEPLOYMENT_PRIVATE_KEY` is missing or `.env` permissions are rejected | Put the funded Owner key after `DEPLOYMENT_PRIVATE_KEY=` in the root `.env`, run `chmod 600 .env`, and rerun `agentvault up --check`. Do not export or source `.env`. |
-| The indexer config or database check fails | Re-run `./scripts/use-chain.sh coston2 go`; it creates the active proxy config when missing and preserves an existing local copy. Then rerun preflight. |
 | Requests decline after an enclave restart | Re-run `agentvault policy set` to restore the private policy, then retry. |
-
-## Further reading
-
-- [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md): MCP onboarding for Claude, Codex, and Cursor, plus tools and environment variables
-- [`docs/PROMPTS.md`](docs/PROMPTS.md): offline prompt reference and rule targeting
-- [`DEPLOYMENT_STEPS.md`](DEPLOYMENT_STEPS.md): the manual deployment recipe and extended troubleshooting
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): components and trust boundaries
-- [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md): numbered product and implementation requirements
 
 ## Proof and deployment evidence
 
@@ -321,4 +306,8 @@ The agent called Flare's unmodified reference x402 endpoint four times. The firs
 
 ## Roadmap
 
-Roadmap details will be published after the hackathon submission.
+Today, AgentVault is a run-your-own product. These are the next two things I want to build.
+
+1. **Hosted AgentVault.** Let teams connect an agent to a hosted AgentVault instance instead of deploying and operating the full stack themselves. Running your own instance is useful for the prototype, but it should not be the price of trying the product.
+
+2. **A small fee on protected payments.** The simplest path to supporting the service is a clear fee on each payment AgentVault approves. It would be shown up front and priced in line with similar payment infrastructure.
